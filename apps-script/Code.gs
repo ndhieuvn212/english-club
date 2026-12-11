@@ -101,8 +101,19 @@ function sendMeetingsJob() {
 /** Thêm các cột còn thiếu (theo SHEETS) vào cuối hàng tiêu đề của 1 sheet. */
 function ensureHeaders_(name) {
   const sh = sheet_(name);
+  const names = SHEETS[name];
   const head = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(String);
-  SHEETS[name].filter(h => head.indexOf(h) < 0).forEach(h => {
+  // Hàng tiêu đề lệch (vd. cột mới nằm sau vài ô trống): nếu phần đầu khớp SHEETS và phần còn lại chỉ là ô trống / tên cột mới
+  // thì ghi lại đúng thứ tự SHEETS – dữ liệu luôn được ghi theo thứ tự này.
+  let k = 0;
+  while (k < head.length && k < names.length && head[k] === names[k]) k++;
+  if (k > 0 && k < Math.max(head.length, names.length) && head.slice(k).every(h => h === '' || names.indexOf(h) >= k)) {
+    sh.getRange(1, 1, 1, names.length).setValues([names]).setFontWeight('bold');
+    if (head.length > names.length) sh.getRange(1, names.length + 1, 1, head.length - names.length).clearContent();
+    return;
+  }
+  while (head.length && head[head.length - 1] === '') head.pop();
+  names.filter(h => head.indexOf(h) < 0).forEach(h => {
     const c = head.length + 1;
     head.push(h);
     sh.getRange(1, c).setValue(h).setFontWeight('bold');
@@ -396,6 +407,7 @@ const ACTIONS = {
   // Đánh dấu buổi là "chưa gửi" để gửi lại được (thêm 1 dòng 'reset' vào lịch sử, không xoá gì). Không có slotIds = cả tuần.
   resetMeetings(p, user) {
     const week = validWeek_(p.weekStart, true);
+    ensureHeaders_('Meetings');
     const sent = {};
     sentMap_(week, sent);
     const ids = Object.keys(sent).filter(id => !p.slotIds || p.slotIds.indexOf(id) >= 0);
