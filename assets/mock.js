@@ -74,7 +74,7 @@ window.MockApi = (function () {
       members: admin ? db.members.map(m => ({ email: m.email, name: m.name, team: m.team })) : [],
       slots: db.slots.map(s => Object.assign({}, s)),
       registrations: regs,
-      attendance: db.attendance.filter(a => a.weekStart === week && (admin || a.email === user.email)).map(a => Object.assign({}, a)),
+      attendance: db.attendance.filter(a => a.weekStart === week).map(a => Object.assign({}, a)),
     };
   }
 

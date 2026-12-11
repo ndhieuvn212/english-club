@@ -5,7 +5,8 @@
  * chạy hàm setup() 1 lần, rồi Deploy → Web app (Execute as: Me,
  * Who has access: Anyone). Dán URL /exec vào assets/config.js.
  *
- * Kết nối Microsoft Teams: chưa làm (để giai đoạn sau).
+ * Thông báo Microsoft Teams: dán URL webhook (Teams Workflows) vào
+ * Config → TEAMS_WEBHOOK_URL, rồi chạy testTeams() 1 lần để cấp quyền.
  */
 
 const TZ = 'Asia/Ho_Chi_Minh';
@@ -25,6 +26,8 @@ const DEFAULT_CONFIG = [
   ['AUTO_APPROVE', 'false', 'true = đăng ký được duyệt ngay, không cần admin'],
   ['ATTEND_MIN_MINUTES', '20', 'Số phút tối thiểu (từ file CSV điểm danh) để tính là có mặt'],
   ['REG_OPEN_WEEKS_AHEAD', '1', 'Được đăng ký trước tối đa bao nhiêu tuần'],
+  ['TEAMS_WEBHOOK_URL', '', 'URL webhook của Teams Workflows ("Post to a channel when a webhook request is received"). Để trống = không gửi'],
+  ['TEAMS_NOTIFY', 'register,cancel,approve,reject', 'Các sự kiện gửi lên Teams channel, cách nhau bằng dấu phẩy'],
 ];
 
 const DEFAULT_SLOTS = [
@@ -50,7 +53,8 @@ const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance',
 
 function setup() {
   Object.keys(SHEETS).forEach(ensureSheet_);
-  if (sheet_('Config').getLastRow() < 2) DEFAULT_CONFIG.forEach(r => sheet_('Config').appendRow(r));
+  const haveKeys = rows_('Config').map(r => r.key);
+  DEFAULT_CONFIG.forEach(r => { if (haveKeys.indexOf(r[0]) < 0) sheet_('Config').appendRow(r); });
   if (sheet_('Slots').getLastRow() < 2) DEFAULT_SLOTS.forEach(r => sheet_('Slots').appendRow(r));
   if (sheet_('Members').getLastRow() < 2) {
     const me = Session.getActiveUser().getEmail() || 'admin@example.com';
@@ -58,6 +62,13 @@ function setup() {
   }
   secret_();
   Logger.log('Setup xong. Hãy thêm thành viên vào sheet Members (đăng nhập bằng cột name).');
+}
+
+/** Gửi thử 1 tin lên Teams channel (chạy tay 1 lần để cấp quyền gọi URL bên ngoài). */
+function testTeams() {
+  if (!cfg_().TEAMS_WEBHOOK_URL) throw new Error('Chưa có TEAMS_WEBHOOK_URL trong sheet Config');
+  const ok = notifyTeams_('test', '✅ English Club – test message', [['Sent at', stamp_()]], true);
+  Logger.log(ok ? 'Đã gửi. Kiểm tra Teams channel.' : 'Gửi lỗi – xem log ở trên.');
 }
 
 /** Tạo trigger: chốt báo cáo tháng trước vào 06:00 ngày 1 hằng tháng. */
@@ -125,7 +136,8 @@ const ACTIONS = {
   },
 
   register(p, user) {
-    return withLock_(() => {
+    let note = null;
+    const res = withLock_(() => {
       const week = validWeek_(p.weekStart);
       const slot = slotById_(p.slotId);
       if (!slot || !isActive_(slot)) throw new Error('Session not found');
@@ -142,8 +154,18 @@ const ACTIONS = {
         createdAt: stamp_(), updatedAt: stamp_(),
         approvedBy: auto ? 'auto' : '', approvedAt: auto ? stamp_() : '',
       });
+      const taken = regs.length + 1;
+      note = [[
+        ['Member', user.name],
+        ['Session', slotText_(week, slot)],
+        ['Topic', cleanTopic_(p.topic) || '–'],
+        ['Status', auto ? 'Approved (auto)' : 'Waiting for admin approval'],
+        ['Seats', taken + '/' + slot.capacity + (taken >= Number(slot.capacity) ? ' – FULL' : '')],
+      ]];
       return { week: weekData_(week, user), warnings: [], message: auto ? 'Signed up and approved' : 'Signed up – waiting for admin approval' };
     });
+    if (note) notifyTeams_('register', '📝 New sign-up', note[0]);
+    return res;
   },
 
   updateTopic(p, user) {
@@ -156,13 +178,22 @@ const ACTIONS = {
   },
 
   cancel(p, user) {
-    return withLock_(() => {
+    let note = null;
+    const res = withLock_(() => {
       const r = regById_(p.id);
       assertOwner_(r, user);
-      if (user.role !== 'admin') assertOpen_(r.weekStart, slotById_(r.slotId));
+      const slot = slotById_(r.slotId);
+      if (user.role !== 'admin') assertOpen_(r.weekStart, slot);
+      if (r.status === 'cancelled') throw new Error('This sign-up is already cancelled');
       update_('Registrations', r, { status: 'cancelled', updatedAt: stamp_() });
+      const facts = [['Member', r.name], ['Session', slot ? slotText_(r.weekStart, slot) : r.slotId]];
+      if (lc_(r.email) !== lc_(user.email)) facts.push(['Cancelled by', user.name]);
+      if (slot) facts.push(['Seats left', String(Math.max(0, Number(slot.capacity) - activeRegs_(r.weekStart, slot.slotId).length))]);
+      note = facts;
       return { week: weekData_(p.weekStart || r.weekStart, user), warnings: [], message: 'Sign-up cancelled' };
     });
+    if (note) notifyTeams_('cancel', '❌ Sign-up cancelled', note);
+    return res;
   },
 
   approve(p, user) {
@@ -224,9 +255,8 @@ function weekData_(weekStart, user) {
     .filter(r => r.weekStart === week && r.status !== 'cancelled')
     .map(r => ({ id: r.id, slotId: String(r.slotId), email: lc_(r.email), name: r.name, topic: r.topic, status: r.status, createdAt: r.createdAt }));
   const members = activeMembers_();
-  const mine = lc_(user.email);
   const attendance = rows_('Attendance')
-    .filter(a => a.weekStart === week && (isAdmin || lc_(a.email) === mine))
+    .filter(a => a.weekStart === week)
     .map(a => ({ slotId: String(a.slotId), email: lc_(a.email), name: a.name, minutes: a.minutes, present: bool_(a.present), source: a.source }));
   return {
     weekStart: week,
@@ -244,17 +274,75 @@ function weekData_(weekStart, user) {
 }
 
 function setStatus_(p, user, status) {
-  return withLock_(() => {
+  const changed = [];
+  const res = withLock_(() => {
     const ids = p.ids || [];
     rows_('Registrations').forEach(r => {
       if (ids.indexOf(r.id) < 0 || r.status === 'cancelled' || r.status === status) return;
       const patch = { status, updatedAt: stamp_() };
       if (status === 'approved') { patch.approvedBy = user.email; patch.approvedAt = stamp_(); }
       update_('Registrations', r, patch);
+      const slot = slotById_(r.slotId);
+      changed.push([r.name, slot ? slotText_(r.weekStart, slot) : r.slotId]);
     });
     const verb = status === 'approved' ? 'Approved' : 'Rejected';
     return { week: weekData_(p.weekStart, user), warnings: [], message: verb + ' ' + ids.length + ' sign-up(s)' };
   });
+  if (changed.length) {
+    const approved = status === 'approved';
+    notifyTeams_(approved ? 'approve' : 'reject',
+      (approved ? '✅ ' : '🚫 ') + changed.length + ' sign-up(s) ' + (approved ? 'approved' : 'rejected') + ' by ' + user.name,
+      changed);
+  }
+  return res;
+}
+
+/* =============================================================
+ * Microsoft Teams notifications
+ * ============================================================= */
+
+/**
+ * Gửi 1 Adaptive Card lên Teams channel qua webhook của Teams Workflows.
+ * Không bao giờ ném lỗi: Teams lỗi thì thao tác chính vẫn thành công.
+ */
+function notifyTeams_(event, title, facts, force) {
+  try {
+    const cfg = cfg_();
+    const url = String(cfg.TEAMS_WEBHOOK_URL || '').trim();
+    if (!url) return false;
+    const events = String(cfg.TEAMS_NOTIFY || '').split(',').map(lc_);
+    if (!force && events.indexOf(lc_(event)) < 0) return false;
+    const card = {
+      $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
+      type: 'AdaptiveCard',
+      version: '1.4',
+      body: [
+        { type: 'TextBlock', text: title, weight: 'Bolder', size: 'Medium', wrap: true },
+        { type: 'FactSet', facts: facts.map(f => ({ title: String(f[0]), value: String(f[1]) })) },
+      ],
+    };
+    const resp = UrlFetchApp.fetch(url, {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify({
+        type: 'message',
+        attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: card }],
+      }),
+      muteHttpExceptions: true,
+    });
+    const code = resp.getResponseCode();
+    if (code >= 300) { console.warn('Teams webhook HTTP ' + code + ': ' + resp.getContentText().slice(0, 300)); return false; }
+    return true;
+  } catch (err) {
+    console.warn('Teams webhook failed: ' + err);
+    return false;
+  }
+}
+
+/** "Session 3 · TUE 2026-12-15 20:00–21:00" */
+function slotText_(week, slot) {
+  const day = String(slot.day).toUpperCase();
+  return slot.label + ' · ' + day + ' ' + slotDate_(week, day) + ' ' + hhmm_(slot.start) + '–' + hhmm_(slot.end);
 }
 
 /* =============================================================

@@ -306,6 +306,15 @@ label.btn { margin: 0; color: var(--ink); font-size: 14px; }
 .cnt.ok { background: #dcf3e4; color: var(--low-ink); }
 .cnt.warn { background: #fff1d6; color: var(--mid-ink); }
 .cnt.zero { background: #eef0f4; color: var(--muted); }
+.cnt.bad { background: #fde3e1; color: var(--full-ink); }
+.roster-list .tags { display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.rk { flex: 0 0 34px; height: 28px; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; color: var(--muted); }
+.rk.medal { font-size: 20px; }
+.chip.attended { background: #dcf3e4; color: var(--low-ink); }
+.chip.absent { background: #fde3e1; color: var(--full-ink); }
+.chip.unchecked { background: #eef0f4; color: var(--muted); }
+.rs-legend { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.bad-t { color: var(--full-ink); }
 
 @media (max-width: 760px) {
   .cal-scroll { display: none; }
@@ -314,8 +323,9 @@ label.btn { margin: 0; color: var(--ink); font-size: 14px; }
   .weekbar .wk { min-width: 0; flex-direction: column; gap: 4px; font-size: 15px; text-align: center; }
   .weekbar [data-act="thisweek"] { grid-column: 1 / -1; justify-self: center; }
   .top { gap: 10px; }
-  .roster-list li { flex-direction: column; gap: 6px; }
+  .roster-list li { display: grid; grid-template-columns: 34px 1fr; gap: 6px 8px; }
   .roster-list .rn { flex: none; width: 100%; }
+  .roster-list .rc { grid-column: 2; }
   .roster-list li.none .rc { display: none; }
   table.pend thead { display: none; }
   table.pend tr { display: grid; grid-template-columns: 26px 1fr auto; gap: 4px 10px; padding: 12px 0; border-top: 1px solid var(--line); }

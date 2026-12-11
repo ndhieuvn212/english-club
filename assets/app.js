@@ -291,37 +291,57 @@
       <span class="ag-go">›</span></button>`;
   }
 
-  /* Everyone who signed up this week and how many small-group sessions they have */
+  /* Ranking: everyone who signed up this week, most sessions first, with absences marked */
   function rosterView() {
-    const d = S.data, min = d.config.MIN_PER_WEEK;
+    const d = S.data, min = d.config.MIN_PER_WEEK, now = nowStr();
     const order = {};
     d.slots.forEach((s, i) => { order[s.slotId] = DAYS.indexOf(s.day) * 10000 + toMin(s.start) * 10 + i; });
     const small = new Set(d.slots.filter(s => s.type === 'small').map(s => s.slotId));
+    const checked = new Set(d.attendance.map(a => a.slotId)); // sessions where attendance was taken
+    // attended | absent | unchecked (ended, no attendance yet) | approved | pending (upcoming)
+    const state = x => {
+      const s = slotById(x.slotId);
+      if (slotDate(s) + 'T' + s.end > now) return x.status;
+      if (x.status !== 'approved') return x.status;
+      const a = d.attendance.find(t => t.slotId === x.slotId && t.email === x.email);
+      if (a) return a.present ? 'attended' : 'absent';
+      return checked.has(x.slotId) ? 'absent' : 'unchecked';
+    };
     const by = {};
     d.registrations
       .filter(r => (r.status === 'pending' || r.status === 'approved') && small.has(r.slotId))
-      .forEach(r => { (by[r.email] = by[r.email] || { name: r.name, email: r.email, regs: [] }).regs.push(r); });
+      .forEach(r => { (by[r.email] = by[r.email] || { name: r.name, email: r.email, regs: [] }).regs.push(Object.assign({ st: state(r) }, r)); });
     if (isAdmin()) (d.members || []).forEach(m => { by[m.email] = by[m.email] || { name: m.name, email: m.email, regs: [] }; });
-    const rows = Object.values(by).sort((a, b) => b.regs.length - a.regs.length || String(a.name).localeCompare(String(b.name), 'vi'));
-    const signed = rows.filter(r => r.regs.length).length;
-    const total = rows.reduce((t, r) => t + r.regs.length, 0);
+    const rows = Object.values(by).map(r => Object.assign(r, {
+      n: r.regs.length,
+      absent: r.regs.filter(x => x.st === 'absent').length,
+      attended: r.regs.filter(x => x.st === 'attended').length,
+    })).sort((a, b) => b.n - a.n || a.absent - b.absent || b.attended - a.attended || String(a.name).localeCompare(String(b.name), 'vi'));
+    let rank = 0, prev = null;
+    rows.forEach((r, i) => { const key = r.n + '|' + r.absent; if (key !== prev) { rank = i + 1; prev = key; } r.rank = r.n ? rank : null; });
+    const signed = rows.filter(r => r.n).length;
+    const total = rows.reduce((t, r) => t + r.n, 0);
+    const absentTotal = rows.reduce((t, r) => t + r.absent, 0);
+    const LABEL = { attended: '✓ Attended', absent: '✗ Absent', unchecked: 'Not checked', approved: 'Approved', pending: 'Pending' };
+    const medal = k => k === 1 ? '🥇' : k === 2 ? '🥈' : k === 3 ? '🥉' : '#' + k;
     const items = rows.length ? rows.map(r => {
       const regs = r.regs.slice().sort((a, b) => order[a.slotId] - order[b.slotId]);
-      const ok = regs.length >= min;
       const chips = regs.map(x => {
         const s = slotById(x.slotId);
-        return `<button class="chip ${x.status} rs" data-act="open" data-slot="${s.slotId}" title="${x.status === 'approved' ? 'Approved' : 'Pending'}">${esc(s.label)} · ${s.day} ${s.start}</button>`;
+        return `<button class="chip ${x.st} rs" data-act="open" data-slot="${s.slotId}" title="${LABEL[x.st]}">${x.st === 'absent' ? '✗ ' : x.st === 'attended' ? '✓ ' : ''}${esc(s.label)} · ${s.day} ${s.start}</button>`;
       }).join('') || '<span class="muted small">No sessions yet</span>';
-      return `<li class="${r.email === S.user.email ? 'me' : ''} ${regs.length ? '' : 'none'}">
+      return `<li class="${r.email === S.user.email ? 'me' : ''} ${r.n ? '' : 'none'}">
+        <span class="rk ${r.rank && r.rank <= 3 ? 'medal' : ''}">${r.rank ? medal(r.rank) : '–'}</span>
         <div class="rn"><b>${esc(r.name)}${r.email === S.user.email ? ' (you)' : ''}</b>
-          <span class="cnt ${ok ? 'ok' : regs.length ? 'warn' : 'zero'}">${regs.length} session${regs.length === 1 ? '' : 's'}</span></div>
+          <span class="tags"><span class="cnt ${r.n >= min ? 'ok' : r.n ? 'warn' : 'zero'}">${r.n} session${r.n === 1 ? '' : 's'}</span>${r.absent ? `<span class="cnt bad">${r.absent} absent</span>` : ''}</span></div>
         <div class="rc">${chips}</div>
       </li>`;
     }).join('') : '<li class="muted">Nobody has signed up this week yet.</li>';
     return `
     <section class="card roster">
-      <div class="sec-head"><div><h3>Who&rsquo;s signed up this week</h3>
-        <p class="muted small">${signed} member${signed === 1 ? '' : 's'} signed up · ${total} sign-up${total === 1 ? '' : 's'} in total · target ${min} sessions/person. Click a session to see details.</p></div></div>
+      <div class="sec-head"><div><h3>🏆 Sign-up ranking this week</h3>
+        <p class="muted small">${signed} member${signed === 1 ? '' : 's'} signed up · ${total} sign-up${total === 1 ? '' : 's'}${absentTotal ? ` · <b class="bad-t">${absentTotal} absence${absentTotal === 1 ? '' : 's'}</b>` : ''} · target ${min} sessions/person. Most sessions on top.</p></div>
+        <div class="rs-legend small"><span class="chip attended">✓ Attended</span><span class="chip absent">✗ Absent</span><span class="chip approved">Approved</span><span class="chip pending">Pending</span></div></div>
       <ul class="roster-list">${items}</ul>
     </section>`;
   }

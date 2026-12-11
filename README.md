@@ -3,7 +3,7 @@
 Web tĩnh (chạy trên **GitHub Pages**) để nhóm dev Việt Nam chọn buổi English mỗi tuần.
 Dữ liệu lưu trong **Google Sheet** qua **Google Apps Script**.
 
-> Kết nối Microsoft Teams (tự gửi lời mời, tự điểm danh) **chưa làm** – để giai đoạn sau.
+> Đã có thông báo lên Teams channel khi đăng ký / huỷ / duyệt (xem mục 1). Tự gửi lời mời họp và tự điểm danh qua Teams **chưa làm**.
 
 | Tính năng | Ở đâu |
 |---|---|
@@ -68,6 +68,23 @@ Reset dữ liệu demo: mở DevTools console → `MockApi.reset(); location.rel
 7. (Tuỳ chọn) chạy hàm `setupTriggers` để 06:00 ngày 1 hằng tháng tự chốt số liệu tháng trước vào `MonthlyReview`.
 
 > Mỗi lần sửa `Code.gs`, phải **Deploy → Manage deployments → Edit → New version** thì URL `/exec` mới chạy code mới.
+
+### Thông báo lên Teams channel (tuỳ chọn)
+
+1. Trong Teams, mở channel muốn nhận thông báo → **⋯ → Workflows** → chọn mẫu **"Post to a channel when a webhook request is received"** → chọn team/channel → **Add workflow**. Copy URL webhook được tạo ra.
+2. Dán URL vào sheet `Config` → key `TEAMS_WEBHOOK_URL` (nếu chưa có key này, chạy lại `setup` để thêm).
+3. Trong Apps Script, chạy hàm `testTeams` 1 lần → cấp quyền *"Connect to an external service"* → channel sẽ nhận 1 tin test.
+4. **Deploy → Manage deployments → Edit → New version** để web app dùng code mới.
+
+Sự kiện được gửi (sửa ở `Config` → `TEAMS_NOTIFY`, cách nhau bằng dấu phẩy):
+
+| Key | Khi nào |
+|---|---|
+| `register` | Có người đăng ký buổi (kèm chủ đề, trạng thái, số chỗ, báo FULL khi đầy) |
+| `cancel` | Có người huỷ (hoặc admin huỷ hộ), kèm số chỗ còn trống |
+| `approve` / `reject` | Admin duyệt / từ chối, kèm danh sách người |
+
+Để trống `TEAMS_WEBHOOK_URL` thì tắt hoàn toàn. Nếu Teams lỗi, đăng ký vẫn thành công (lỗi chỉ ghi vào log của Apps Script).
 
 ---
 
