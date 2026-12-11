@@ -403,57 +403,76 @@ function weekRows_(week, user) {
     const o = by[r.email] = by[r.email] || blank(r.email, r.name);
     o.n++; o[state(r)]++;
   });
-  const rows = Object.keys(by).map(k => by[k]).sort((a, b) => b.n - a.n || a.absent - b.absent || b.attended - a.attended || String(a.name).localeCompare(String(b.name)));
+  // Ai tham gia nhiều nhất ở trên, rồi đăng ký nhiều, rồi ít vắng
+  const rows = Object.keys(by).map(k => by[k]).sort((a, b) => b.attended - a.attended || b.n - a.n || a.absent - b.absent || String(a.name).localeCompare(String(b.name)));
   let rank = 0, prev = null;
-  rows.forEach((r, i) => { const key = r.n + '|' + r.absent; if (key !== prev) { rank = i + 1; prev = key; } r.rank = r.n ? rank : null; });
+  rows.forEach((r, i) => { const key = r.attended + '|' + r.n + '|' + r.absent; if (key !== prev) { rank = i + 1; prev = key; } r.rank = r.n ? rank : null; });
   return rows;
 }
 
-/** Adaptive card cho 1 tuần. */
-function weekCard_(week, user) {
-  const min = Number(cfg_().MIN_PER_WEEK || 2);
-  const rows = weekRows_(week, user);
-  const medal = ['🥇', '🥈', '🥉'];
-  const sum = k => rows.reduce((t, r) => t + (r[k] || 0), 0);
-  const below = rows.filter(r => r.n < min).length;
-  const dm = s => s.slice(8, 10) + '/' + s.slice(5, 7);
-  const facts = rows.map((r, i) => {
-    const parts = [r.n + ' session' + (r.n === 1 ? '' : 's')];
-    if (r.attended) parts.push('✓ ' + r.attended + ' attended');
-    if (r.absent) parts.push('✗ ' + r.absent + ' absent');
-    if (r.upcoming) parts.push(r.upcoming + ' upcoming');
-    if (r.unchecked) parts.push(r.unchecked + ' not checked');
-    if (r.n < min) parts.push('⚠️ below ' + min);
-    return { title: (r.rank ? (medal[r.rank - 1] || r.rank + '.') + ' ' : '– ') + r.name, value: parts.join(' · ') };
+/** Ngày kiểu "Mon 07/12/2026" */
+function dayLabel_(ymd) {
+  const d = ymd.split('-');
+  const day = DAYS[(new Date(Date.UTC(+d[0], +d[1] - 1, +d[2])).getUTCDay() + 6) % 7];
+  return day.charAt(0) + day.slice(1).toLowerCase() + ' ' + d[2] + '/' + d[1] + '/' + d[0];
+}
+
+/**
+ * Adaptive card dạng bảng (ColumnSet cho từng dòng – hiển thị ổn trên Teams desktop và mobile).
+ * cols: [{ title, width, align }], rows: mảng các mảng chuỗi.
+ */
+function tableCard_(title, subtitle, cols, rows, footer) {
+  const line = (cells, header) => ({
+    type: 'ColumnSet', spacing: header ? 'Medium' : 'Small', separator: !header, style: header ? 'emphasis' : undefined,
+    columns: cols.map((c, i) => ({
+      type: 'Column', width: c.width, verticalContentAlignment: 'Center',
+      items: [{ type: 'TextBlock', text: String(cells[i]), wrap: true, size: 'Small', weight: header ? 'Bolder' : 'Default', horizontalAlignment: c.align || 'Left' }],
+    })),
   });
   return {
     $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', type: 'AdaptiveCard', version: '1.4', msteams: { width: 'Full' },
     body: [
-      { type: 'TextBlock', text: '📅 English Club – Week ' + dm(week) + ' – ' + dm(addDays_(week, 6)), weight: 'Bolder', size: 'Medium', wrap: true },
-      { type: 'TextBlock', text: rows.filter(r => r.n).length + '/' + rows.length + ' members signed up · ' + sum('n') + ' sign-ups · ' + sum('attended') + ' attended · ' + sum('absent') + ' absent · ' + below + ' below ' + min + ' sessions', isSubtle: true, wrap: true, spacing: 'None' },
-      { type: 'FactSet', facts },
-      { type: 'TextBlock', text: 'Sent by ' + user.name, isSubtle: true, size: 'Small', wrap: true },
-    ],
+      { type: 'TextBlock', text: title, weight: 'Bolder', size: 'Large', wrap: true },
+      { type: 'TextBlock', text: subtitle, isSubtle: true, wrap: true, spacing: 'Small' },
+      line(cols.map(c => c.title), true),
+    ].concat(rows.map(r => line(r, false)), [{ type: 'TextBlock', text: footer, isSubtle: true, size: 'Small', wrap: true, spacing: 'Medium' }]),
   };
 }
 
-/** Adaptive card: bảng tổng kết tháng, xếp theo số buổi có mặt. */
-function reviewCard_(month, rows, withComments, user) {
+const MEDAL_ = ['🥇', '🥈', '🥉'];
+const rankText_ = r => (r ? MEDAL_[r - 1] || String(r) : '–');
+
+/** Thẻ báo cáo tuần. */
+function weekCard_(week, user) {
   const min = Number(cfg_().MIN_PER_WEEK || 2);
-  const list = rows.slice().sort((a, b) => b.attended - a.attended || b.attendanceRate - a.attendanceRate || String(a.name).localeCompare(String(b.name)));
-  const medal = ['🥇', '🥈', '🥉'];
+  const rows = weekRows_(week, user);
+  const sum = k => rows.reduce((t, r) => t + (r[k] || 0), 0);
+  const below = rows.filter(r => r.n < min).length;
+  return tableCard_(
+    '📅 English Club – Weekly report: ' + dayLabel_(week) + ' → ' + dayLabel_(addDays_(week, 6)),
+    rows.filter(r => r.n).length + '/' + rows.length + ' members signed up · ' + sum('n') + ' sign-ups · ' + sum('attended') + ' attended · ' + sum('absent') + ' absent · ' + below + ' below ' + min + ' sessions/week',
+    [{ title: '#', width: 'auto', align: 'Center' }, { title: 'Member', width: 'stretch' }, { title: 'Signed up', width: '70px', align: 'Center' }, { title: 'Attended', width: '70px', align: 'Center' }, { title: 'Absent', width: '60px', align: 'Center' }],
+    rows.map(r => [rankText_(r.rank), r.name + (r.n < min ? ' ⚠️' : ''), r.n, r.attended, r.absent]),
+    '⚠️ = fewer than ' + min + ' sessions this week' + (sum('unchecked') ? ' · ' + sum('unchecked') + ' session(s) not checked yet' : '') + (sum('upcoming') ? ' · ' + sum('upcoming') + ' upcoming' : '') + ' · Sent by ' + user.name);
+}
+
+/** Thẻ tổng kết tháng – ai tham gia nhiều nhất ở trên. */
+function reviewCard_(month, rows, withComments, user) {
+  const list = rows.slice().sort((a, b) => b.attended - a.attended || b.registered - a.registered || b.attendanceRate - a.attendanceRate || String(a.name).localeCompare(String(b.name)));
+  let rank = 0, prev = null;
+  list.forEach((r, i) => { const key = r.attended + '|' + r.registered; if (key !== prev) { rank = i + 1; prev = key; } r.rank = r.registered ? rank : null; });
   const avg = list.length ? Math.round(list.reduce((t, r) => t + r.attendanceRate, 0) / list.length) : 0;
-  const onTarget = list.filter(r => r.attendanceRate >= 90).length;
-  const body = [
-    { type: 'TextBlock', text: '📊 English Club – Monthly review ' + month, weight: 'Bolder', size: 'Medium', wrap: true },
-    { type: 'TextBlock', text: list.length + ' members · average attendance ' + avg + '% · ' + onTarget + ' reached the 90% target', isSubtle: true, wrap: true, spacing: 'None' },
-    { type: 'FactSet', facts: list.map((r, i) => ({
-      title: (r.attended && medal[i] ? medal[i] + ' ' : (i + 1) + '. ') + r.name,
-      value: 'Attended ' + r.attended + ' · ' + r.attendanceRate + '% · weeks with ≥' + min + ': ' + r.weeksMetTarget + '/' + r.weeks + (r.rating ? ' · ⭐ ' + r.rating + '/5' : '') + (withComments && r.comment ? ' – ' + r.comment : ''),
-    })) },
-    { type: 'TextBlock', text: 'Sent by ' + user.name, isSubtle: true, size: 'Small', wrap: true },
-  ];
-  return { $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', type: 'AdaptiveCard', version: '1.4', msteams: { width: 'Full' }, body };
+  const sum = k => list.reduce((t, r) => t + (r[k] || 0), 0);
+  const absent = r => Math.max(0, (r.expected || 0) - r.attended);
+  const m = month.split('-');
+  const name = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][+m[1] - 1] + ' ' + m[0];
+  const cols = [{ title: '#', width: 'auto', align: 'Center' }, { title: 'Member', width: 'stretch' }, { title: 'Signed up', width: '70px', align: 'Center' }, { title: 'Attended', width: '70px', align: 'Center' }, { title: 'Absent', width: '60px', align: 'Center' }, { title: 'Rate', width: '55px', align: 'Center' }, { title: 'Score', width: '50px', align: 'Center' }];
+  return tableCard_(
+    '📊 English Club – Monthly review: ' + name,
+    list.length + ' members · ' + sum('registered') + ' sign-ups · ' + sum('attended') + ' attended · average attendance ' + avg + '% · ' + list.filter(r => r.attendanceRate >= 90).length + ' reached the 90% target',
+    cols,
+    list.map(r => [rankText_(r.rank), r.name + (withComments && r.comment ? ' – ' + r.comment : ''), r.registered, r.attended, absent(r), r.attendanceRate + '%', r.rating ? r.rating + '/5' : '–']),
+    'Absent = sessions that already took place (incl. All Members) without being marked present · Rate = attended ÷ sessions that took place · Sent by ' + user.name);
 }
 
 /* =============================================================
@@ -602,7 +621,7 @@ function buildReview_(month) {
     const expected = done.length + countAllSessions_(month, slots, ovs);
     return {
       email, name: m.name, team: m.team,
-      registered: mine.length, approved: approved.length, attended,
+      registered: mine.length, approved: approved.length, attended, expected,
       attendanceRate: expected ? Math.round(attended / expected * 100) : 0,
       weeksMetTarget: weeksMet, weeks: weeks.length,
       rating: s.rating || '', comment: s.comment || '',

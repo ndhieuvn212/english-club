@@ -113,9 +113,9 @@ window.MockApi = (function () {
       const o = by[r.email] = by[r.email] || blank(r.email, r.name);
       o.n++; o[state(r)]++;
     });
-    const rows = Object.values(by).sort((a, b) => b.n - a.n || a.absent - b.absent || b.attended - a.attended || String(a.name).localeCompare(String(b.name)));
+    const rows = Object.values(by).sort((a, b) => b.attended - a.attended || b.n - a.n || a.absent - b.absent || String(a.name).localeCompare(String(b.name)));
     let rank = 0, prev = null;
-    rows.forEach((r, i) => { const key = r.n + '|' + r.absent; if (key !== prev) { rank = i + 1; prev = key; } r.rank = r.n ? rank : null; });
+    rows.forEach((r, i) => { const key = r.attended + '|' + r.n + '|' + r.absent; if (key !== prev) { rank = i + 1; prev = key; } r.rank = r.n ? rank : null; });
     return { weekStart: w, min: MIN_PER_WEEK, rows };
   }
 
