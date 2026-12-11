@@ -80,6 +80,7 @@ window.MockApi = (function () {
 
   function assertOpen(w, slot) {
     if (slotDate(w, slot.day) + 'T' + slot.start <= vnNow()) throw new Error('This session has already started or ended');
+    if (w <= mondayOf(vnNow().slice(0, 10))) throw new Error('This week has started – the schedule is locked');
   }
 
   function upsertAtt(db, w, slot, email, minutes, source, present) {
@@ -147,6 +148,7 @@ window.MockApi = (function () {
       const r = db.registrations.find(x => x.id === p.id);
       if (!r || (r.email !== u.email && u.role !== 'admin')) throw new Error('Not allowed');
       if (r.status === 'approved' && u.role !== 'admin') throw new Error('This sign-up is approved and locked – ask an admin to change it');
+      if (u.role !== 'admin' && r.weekStart <= mondayOf(vnNow().slice(0, 10))) throw new Error('This week has started – the schedule is locked');
       r.topic = String(p.topic || '').trim().slice(0, 200);
       return { week: weekData(db, r.weekStart, u), warnings: [], message: 'Topic updated' };
     },
@@ -154,6 +156,7 @@ window.MockApi = (function () {
       const r = db.registrations.find(x => x.id === p.id);
       if (!r || (r.email !== u.email && u.role !== 'admin')) throw new Error('Not allowed');
       if (r.status === 'approved' && u.role !== 'admin') throw new Error('This sign-up is approved and locked – ask an admin to change it');
+      if (u.role !== 'admin' && r.weekStart <= mondayOf(vnNow().slice(0, 10))) throw new Error('This week has started – the schedule is locked');
       if (u.role !== 'admin') assertOpen(r.weekStart, db.slots.find(s => s.slotId === r.slotId));
       r.status = 'cancelled';
       return { week: weekData(db, r.weekStart, u), warnings: [], message: 'Sign-up cancelled' };

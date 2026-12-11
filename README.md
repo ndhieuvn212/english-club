@@ -10,7 +10,7 @@ Dữ liệu lưu trong **Google Sheet** qua **Google Apps Script**.
 | Thành viên đăng nhập bằng **tên** (mật khẩu cũng là tên), chọn **≥ 2 buổi small group/tuần** | Tab Calendar, khung "My week" báo đạt/chưa đạt |
 | Mỗi khung giờ hiện **số người đã đăng ký** và đổi màu: xanh nhạt (trống) → xanh (ít) → vàng (gần đầy) → đỏ (đầy) | Lịch tuần |
 | Khi đăng ký: thêm **chủ đề muốn thảo luận** (tuỳ chọn, có gợi ý), sửa/huỷ được | Bấm vào khung giờ |
-| Đăng ký có hiệu lực ngay, **không cần duyệt**. Admin **Approve & lock** (từng người, cả buổi, hoặc tất cả) để chốt lịch trước khi tuần bắt đầu – đã khoá thì thành viên không tự huỷ / sửa chủ đề được nữa | Tab Admin, hoặc ngay trong popup khung giờ |
+| Đăng ký có hiệu lực ngay, **không cần duyệt**. Admin **Approve & lock** (từng người, cả buổi, hoặc tất cả) để chốt lịch trước khi tuần bắt đầu – đã khoá thì thành viên không tự huỷ / sửa chủ đề được nữa. **Từ 00:00 thứ Hai, cả tuần tự khoá** (kể cả tuần đã qua): không đăng ký, huỷ hay sửa chủ đề được nữa | Tab Admin, hoặc ngay trong popup khung giờ |
 | Danh sách thành viên **chưa đủ 2 buổi** trong tuần | Tab Admin |
 | **Điểm danh**: tick tay, hoặc nhập file CSV (vd. Attendance report tải từ Teams) | Tab Admin → Điểm danh |
 | **Đánh giá cuối tháng**: số buổi đăng ký / được duyệt / có mặt, % chuyên cần, số tuần đạt ≥ 2 buổi, điểm 1–5 + nhận xét của admin → lưu vào sheet `MonthlyReview`, xuất CSV | Tab Admin → Đánh giá cuối tháng |

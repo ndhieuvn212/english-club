@@ -499,12 +499,14 @@ function validWeek_(weekStart, allowAny) {
 function assertOpen_(week, slot) {
   if (!slot) throw new Error('Session not found');
   if (slotDate_(week, String(slot.day).toUpperCase()) + 'T' + hhmm_(slot.start) <= nowVN_()) throw new Error('This session has already started or ended');
+  if (week <= mondayOf_(todayVN_())) throw new Error('This week has started – the schedule is locked');
 }
 
 function assertOwner_(r, user) {
   if (!r) throw new Error('Sign-up not found');
   if (lc_(r.email) !== lc_(user.email) && user.role !== 'admin') throw new Error('Not allowed');
   if (r.status === 'approved' && user.role !== 'admin') throw new Error('This sign-up is approved and locked – ask an admin to change it');
+  if (user.role !== 'admin' && r.weekStart <= mondayOf_(todayVN_())) throw new Error('This week has started – the schedule is locked');
 }
 
 function cleanTopic_(t) {

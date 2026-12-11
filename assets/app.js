@@ -98,11 +98,17 @@
   const myReg = id => S.data.registrations.find(r => r.slotId === id && r.email === S.user.email && r.status !== 'rejected');
   const smallSlotIds = () => S.data.slots.filter(s => s.type === 'small').map(s => s.slotId);
 
+  // A week locks automatically at 00:00 on its Monday (VN time): no more sign-ups, cancels or topic changes by members.
+  function weekStarted() {
+    return S.data.weekStart <= mondayOf(nowStr().slice(0, 10));
+  }
   function weekOpen() {
     const cur = mondayOf(nowStr().slice(0, 10));
     const max = addDays(cur, 7 * (S.data.config.REG_OPEN_WEEKS_AHEAD || 1));
-    return S.data.weekStart <= max;
+    return S.data.weekStart > cur && S.data.weekStart <= max;
   }
+  // Status as members see it: once the week has started, every sign-up is locked
+  const effSt = r => (r.status === 'pending' && weekStarted() ? 'approved' : r.status);
 
   function level(count, cap) {
     if (count >= cap) return 'full';
@@ -161,7 +167,7 @@
 
   function tabsView() {
     if (!isAdmin()) return '';
-    const pending = S.data.registrations.filter(r => r.status === 'pending').length;
+    const pending = weekStarted() ? 0 : S.data.registrations.filter(r => r.status === 'pending').length;
     return `
     <nav class="tabs">
       <button class="${S.tab === 'calendar' ? 'on' : ''}" data-act="tab" data-tab="calendar">Calendar</button>
@@ -173,7 +179,8 @@
     const ws = S.data.weekStart, we = addDays(ws, 6);
     const cur = mondayOf(nowStr().slice(0, 10));
     let status;
-    if (ws < cur) status = '<span class="pill past">Past week</span>';
+    if (ws < cur) status = '<span class="pill past">🔒 Past week</span>';
+    else if (ws === cur) status = '<span class="pill closed">🔒 Locked – week in progress</span>';
     else if (!weekOpen()) status = '<span class="pill closed">Registration not open yet</span>';
     else status = '<span class="pill open">Registration open</span>';
     return `
@@ -193,7 +200,7 @@
     const list = picks.length ? picks.map(({ r, s }) => {
       return `<li>
         <button class="linkish" data-act="open" data-slot="${s.slotId}"><b>${esc(s.label)}</b> · ${s.day} ${dm(slotDate(s))} · ${s.start}–${s.end}</button>
-        <span class="chip ${r.status}">${ST[r.status]}</span>
+        <span class="chip ${effSt(r)}">${ST[effSt(r)]}</span>
         ${r.topic ? `<span class="topic">“${esc(r.topic)}”</span>` : ''}
       </li>`;
     }).join('') : '<li class="muted">You haven&rsquo;t picked any sessions this week – click a time slot on the calendar to sign up.</li>';
@@ -287,7 +294,7 @@
     const dots = cap <= 8 ? Array.from({ length: cap }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('') : '';
     return `<button class="ag-slot ${level(n, cap)} ${mine ? 'mine' : ''} ${past ? 'past' : ''}" data-act="open" data-slot="${s.slotId}">
       <span class="ag-time">${s.start}<small>${s.end}</small></span>
-      <span class="ag-main"><b>${esc(s.label)}${mine ? `<span class="s-badge ${mine.status}">${mine.status === 'approved' ? '🔒' : '✓'}</span>` : ''}</b>
+      <span class="ag-main"><b>${esc(s.label)}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : '✓'}</span>` : ''}</b>
         <small><span class="dots">${dots}</span>${n}/${cap}${n >= cap ? ' · Full' : ''}</small></span>
       <span class="ag-go">›</span></button>`;
   }
@@ -302,7 +309,7 @@
     // attended | absent | unchecked (ended, no attendance yet) | approved | pending (upcoming)
     const state = x => {
       const s = slotById(x.slotId);
-      if (slotDate(s) + 'T' + s.end > now) return x.status;
+      if (slotDate(s) + 'T' + s.end > now) return effSt(x);
       const a = d.attendance.find(t => t.slotId === x.slotId && t.email === x.email);
       if (a) return a.present ? 'attended' : 'absent';
       return checked.has(x.slotId) ? 'absent' : 'unchecked';
@@ -362,7 +369,7 @@
     const dots = cap <= 8 ? Array.from({ length: cap }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('') : '';
     return `<button class="slot ${lv} ${mine ? 'mine' : ''} ${past ? 'past' : ''}" style="${style}" data-act="open" data-slot="${s.slotId}"
         title="${esc(s.label)} · ${n}/${cap} registered">
-      <span class="s-title">${esc(s.label)}${mine ? `<span class="s-badge ${mine.status}">${mine.status === 'approved' ? '🔒' : '✓'}</span>` : ''}</span>
+      <span class="s-title">${esc(s.label)}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : '✓'}</span>` : ''}</span>
       <span class="s-time">${s.start}–${s.end}</span>
       <span class="s-count"><span class="dots">${dots}</span>${n}/${cap}${n >= cap ? ' · Full' : ''}</span>
     </button>`;
@@ -390,16 +397,16 @@
     const active = regs.filter(r => r.status === 'pending' || r.status === 'approved');
     const n = active.length, cap = s.capacity, lv = level(n, cap);
     const mine = myReg(s.slotId);
-    const locked = mine && mine.status === 'approved' && !isAdmin();
+    const locked = mine && effSt(mine) === 'approved' && !isAdmin();
     const canEdit = !past && weekOpen() && !locked;
     const people = regs.length ? regs.map(r => `
       <li class="${r.status}">
         <span class="avatar sm">${esc(String(r.name || '?').split(/\s+/).map(w => w[0]).slice(-2).join('').toUpperCase())}</span>
         <div class="who-t"><b>${esc(r.name)}${r.email === S.user.email ? ' (you)' : ''}</b>
           ${r.topic ? `<span class="topic">“${esc(r.topic)}”</span>` : '<span class="muted small">No topic yet</span>'}</div>
-        <span class="chip ${r.status}">${ST[r.status] || r.status}</span>
+        <span class="chip ${effSt(r)}">${ST[effSt(r)] || r.status}</span>
         ${isAdmin() ? `<span class="acts">
-          ${r.status !== 'approved' ? `<button class="btn xs ok" data-act="approve" data-id="${r.id}">Approve &amp; lock</button>` : ''}
+          ${effSt(r) !== 'approved' && r.status !== 'rejected' ? `<button class="btn xs ok" data-act="approve" data-id="${r.id}">Approve &amp; lock</button>` : ''}
           ${r.status !== 'rejected' ? `<button class="btn xs danger" data-act="reject" data-id="${r.id}">Reject</button>` : ''}
         </span>` : ''}
       </li>`).join('') : '<li class="muted">Nobody has signed up yet – be the first!</li>';
@@ -408,17 +415,17 @@
     if (mine) {
       me = `
         <div class="me-box">
-          <h4>Your sign-up <span class="chip ${mine.status}">${ST[mine.status] || mine.status}</span></h4>
+          <h4>Your sign-up <span class="chip ${effSt(mine)}">${ST[effSt(mine)] || mine.status}</span></h4>
           <label>Topic you want to discuss
             <textarea id="topic" maxlength="200" rows="2" ${canEdit ? '' : 'disabled'} placeholder="e.g. ${esc(TOPIC_IDEAS[0])}">${esc(mine.topic)}</textarea></label>
           ${canEdit ? `<div class="row">
             <button class="btn primary" data-act="save-topic" data-id="${mine.id}">Save topic</button>
             <button class="btn danger ghost" data-act="cancel-reg" data-id="${mine.id}">Cancel sign-up</button>
           </div>` : ''}
-          ${locked ? '<p class="muted small">🔒 The admin has approved and locked this sign-up, so it can no longer be changed. Ask an admin if you really need to change it.</p>' : (mine.status === 'pending' && !past ? '<p class="muted small">You&rsquo;re signed up – no approval needed. You can change the topic or cancel until the admin locks the schedule.</p>' : '')}
+          ${locked ? (weekStarted() ? '<p class="muted small">🔒 This week has started, so the schedule is locked – the topic and sign-up can no longer be changed.</p>' : '<p class="muted small">🔒 The admin has approved and locked this sign-up, so it can no longer be changed. Ask an admin if you really need to change it.</p>') : (mine.status === 'pending' && !past ? '<p class="muted small">You&rsquo;re signed up – no approval needed. You can change the topic or cancel until the admin locks the schedule.</p>' : '')}
         </div>`;
     } else if (!canEdit) {
-      me = `<div class="me-box"><p class="muted">${past ? 'This session has already taken place.' : 'Registration for this week is not open yet.'}</p></div>`;
+      me = `<div class="me-box"><p class="muted">${past ? 'This session has already taken place.' : weekStarted() ? '🔒 This week has started – the schedule is locked.' : 'Registration for this week is not open yet.'}</p></div>`;
     } else if (n >= cap) {
       me = `<div class="me-box"><p class="muted">This session is full (${cap} people). Please pick another green slot.</p></div>`;
     } else {
@@ -436,7 +443,7 @@
       <div class="cap ${lv}"><div class="bar"><i style="width:${Math.min(100, n / cap * 100)}%"></i></div><b>${n}/${cap}</b> signed up</div>
       <h4>Members & topics</h4>
       <ul class="people">${people}</ul>
-      ${isAdmin() && regs.some(r => r.status === 'pending') ? `<div class="admin-row"><button class="btn ok" data-act="approve-slot" data-slot="${s.slotId}">Approve &amp; lock all</button></div>` : ''}
+      ${isAdmin() && !weekStarted() && regs.some(r => r.status === 'pending') ? `<div class="admin-row"><button class="btn ok" data-act="approve-slot" data-slot="${s.slotId}">Approve &amp; lock all</button></div>` : ''}
       ${me}`);
   }
 
@@ -447,7 +454,7 @@
     const d = S.data;
     const min = d.config.MIN_PER_WEEK;
     const smallIds = smallSlotIds();
-    const pending = d.registrations.filter(r => r.status === 'pending')
+    const pending = d.registrations.filter(r => r.status === 'pending' && !weekStarted())
       .map(r => ({ r, s: slotById(r.slotId) })).filter(x => x.s)
       .sort((a, b) => (DAYS.indexOf(a.s.day) - DAYS.indexOf(b.s.day)) || (toMin(a.s.start) - toMin(b.s.start)));
     const counts = {};
@@ -463,7 +470,7 @@
         <td>${activeRegs(s.slotId).length}/${s.capacity}</td>
         <td class="nowrap"><button class="btn xs ok" data-act="approve" data-id="${r.id}">Approve &amp; lock</button>
           <button class="btn xs danger" data-act="reject" data-id="${r.id}">Reject</button></td>
-      </tr>`).join('') : '<tr><td colspan="6" class="muted center">Everything is locked 🎉</td></tr>';
+      </tr>`).join('') : `<tr><td colspan="6" class="muted center">${weekStarted() ? '🔒 This week has started – all sign-ups are locked automatically.' : 'Everything is locked 🎉'}</td></tr>`;
 
     return `
     <section class="card">
