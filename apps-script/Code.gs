@@ -522,13 +522,14 @@ function sendMeetings_(week, slotIds, force, user) {
 
 /** Link Join Teams mới nhất của từng buổi trong tuần (flow ghi vào sheet MeetingLinks). */
 function meetingLinks_(week) {
-  const sh = SpreadsheetApp.getActive().getSheetByName('MeetingLinks');
-  if (!sh) return {};
   const out = {};
-  rows_('MeetingLinks').forEach(r => {
-    const url = String(r.joinUrl || '').trim();
-    if (String(r.weekStart).slice(0, 10) === week && r.slotId && /^https:\/\/teams\.(microsoft|live)\.com\//.test(url)) out[String(r.slotId).trim()] = url;
-  });
+  const take = (wk, slotId, url) => {
+    url = String(url || '').trim();
+    if (String(wk).slice(0, 10) === week && slotId && /^https:\/\/teams\.(microsoft|live)\.com\//.test(url)) out[String(slotId).trim()] = url;
+  };
+  // Flow ghi 1 dòng vào sheet Meetings: status = link, note = link Join
+  rows_('Meetings').forEach(r => { if (lc_(r.status) === 'link') take(r.weekStart, r.slotId, r.note); });
+  if (SpreadsheetApp.getActive().getSheetByName('MeetingLinks')) rows_('MeetingLinks').forEach(r => take(r.weekStart, r.slotId, r.joinUrl));
   return out;
 }
 
@@ -537,7 +538,7 @@ function sentMap_(week, out) {
   rows_('Meetings').filter(m => m.weekStart === week).forEach(m => {
     const st = lc_(m.status || 'sent'), id = String(m.slotId);
     if (st === 'reset') delete out[id];
-    else if (st !== 'failed') out[id] = m;
+    else if (st === 'sent' || st === 'resent') out[id] = m;
   });
   return out;
 }
@@ -680,7 +681,7 @@ function weekData_(weekStart, user) {
     members: isAdmin ? members.map(m => ({ email: lc_(m.email), name: m.name, team: m.team, invite: inviteEmail_(m, cfg) })) : [],
     slots, removedSlots, registrations: regs, attendance,
     meetingLinks: meetingLinks_(week),
-    meetings: isAdmin ? rows_('Meetings').filter(m => m.weekStart === week).map(m => ({ slotId: String(m.slotId), subject: m.subject, sentAt: m.sentAt, sentBy: m.sentBy, start: m.start, end: m.end, attendees: String(m.attendees || ''), status: lc_(m.status || 'sent'), note: m.note })) : [],
+    meetings: isAdmin ? rows_('Meetings').filter(m => m.weekStart === week && lc_(m.status) !== 'link').map(m => ({ slotId: String(m.slotId), subject: m.subject, sentAt: m.sentAt, sentBy: m.sentBy, start: m.start, end: m.end, attendees: String(m.attendees || ''), status: lc_(m.status || 'sent'), note: m.note })) : [],
   };
 }
 
