@@ -93,6 +93,7 @@
   const slotById = id => S.data.slots.find(s => s.slotId === id);
   const slotDate = s => addDays(S.data.weekStart, DAYS.indexOf(s.day));
   const isPast = s => slotDate(s) + 'T' + s.start <= nowStr();
+  const ST = { pending: 'Signed up', approved: '🔒 Locked', rejected: 'Rejected', cancelled: 'Cancelled' };
   const activeRegs = id => S.data.registrations.filter(r => r.slotId === id && (r.status === 'pending' || r.status === 'approved'));
   const myReg = id => S.data.registrations.find(r => r.slotId === id && r.email === S.user.email && r.status !== 'rejected');
   const smallSlotIds = () => S.data.slots.filter(s => s.type === 'small').map(s => s.slotId);
@@ -192,7 +193,7 @@
     const list = picks.length ? picks.map(({ r, s }) => {
       return `<li>
         <button class="linkish" data-act="open" data-slot="${s.slotId}"><b>${esc(s.label)}</b> · ${s.day} ${dm(slotDate(s))} · ${s.start}–${s.end}</button>
-        <span class="chip ${r.status}">${r.status === 'approved' ? 'Approved' : 'Pending'}</span>
+        <span class="chip ${r.status}">${ST[r.status]}</span>
         ${r.topic ? `<span class="topic">“${esc(r.topic)}”</span>` : ''}
       </li>`;
     }).join('') : '<li class="muted">You haven&rsquo;t picked any sessions this week – click a time slot on the calendar to sign up.</li>';
@@ -286,7 +287,7 @@
     const dots = cap <= 8 ? Array.from({ length: cap }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('') : '';
     return `<button class="ag-slot ${level(n, cap)} ${mine ? 'mine' : ''} ${past ? 'past' : ''}" data-act="open" data-slot="${s.slotId}">
       <span class="ag-time">${s.start}<small>${s.end}</small></span>
-      <span class="ag-main"><b>${esc(s.label)}${mine ? `<span class="s-badge ${mine.status}">${mine.status === 'approved' ? '✓' : '⏳'}</span>` : ''}</b>
+      <span class="ag-main"><b>${esc(s.label)}${mine ? `<span class="s-badge ${mine.status}">${mine.status === 'approved' ? '🔒' : '✓'}</span>` : ''}</b>
         <small><span class="dots">${dots}</span>${n}/${cap}${n >= cap ? ' · Full' : ''}</small></span>
       <span class="ag-go">›</span></button>`;
   }
@@ -302,7 +303,6 @@
     const state = x => {
       const s = slotById(x.slotId);
       if (slotDate(s) + 'T' + s.end > now) return x.status;
-      if (x.status !== 'approved') return x.status;
       const a = d.attendance.find(t => t.slotId === x.slotId && t.email === x.email);
       if (a) return a.present ? 'attended' : 'absent';
       return checked.has(x.slotId) ? 'absent' : 'unchecked';
@@ -322,13 +322,13 @@
     const signed = rows.filter(r => r.n).length;
     const total = rows.reduce((t, r) => t + r.n, 0);
     const absentTotal = rows.reduce((t, r) => t + r.absent, 0);
-    const LABEL = { attended: '✓ Attended', absent: '✗ Absent', unchecked: 'Not checked', approved: 'Approved', pending: 'Pending' };
+    const LABEL = { attended: '✓ Attended', absent: '✗ Absent', unchecked: 'Not checked', approved: '🔒 Locked', pending: 'Signed up' };
     const medal = k => k === 1 ? '🥇' : k === 2 ? '🥈' : k === 3 ? '🥉' : '#' + k;
     const items = rows.length ? rows.map(r => {
       const regs = r.regs.slice().sort((a, b) => order[a.slotId] - order[b.slotId]);
       const chips = regs.map(x => {
         const s = slotById(x.slotId);
-        return `<button class="chip ${x.st} rs" data-act="open" data-slot="${s.slotId}" title="${LABEL[x.st]}">${x.st === 'absent' ? '✗ ' : x.st === 'attended' ? '✓ ' : ''}${esc(s.label)} · ${s.day} ${s.start}</button>`;
+        return `<button class="chip ${x.st} rs" data-act="open" data-slot="${s.slotId}" title="${LABEL[x.st]}">${x.st === 'absent' ? '✗ ' : x.st === 'attended' ? '✓ ' : x.st === 'approved' ? '🔒 ' : ''}${esc(s.label)} · ${s.day} ${s.start}</button>`;
       }).join('') || '<span class="muted small">No sessions yet</span>';
       return `<li class="${r.email === S.user.email ? 'me' : ''} ${r.n ? '' : 'none'}">
         <span class="rk ${r.rank && r.rank <= 3 ? 'medal' : ''}">${r.rank ? medal(r.rank) : '–'}</span>
@@ -341,7 +341,7 @@
     <section class="card roster">
       <div class="sec-head"><div><h3>🏆 Sign-up ranking this week</h3>
         <p class="muted small">${signed} member${signed === 1 ? '' : 's'} signed up · ${total} sign-up${total === 1 ? '' : 's'}${absentTotal ? ` · <b class="bad-t">${absentTotal} absence${absentTotal === 1 ? '' : 's'}</b>` : ''} · target ${min} sessions/person. Most sessions on top.</p></div>
-        <div class="rs-legend small"><span class="chip attended">✓ Attended</span><span class="chip absent">✗ Absent</span><span class="chip approved">Approved</span><span class="chip pending">Pending</span></div></div>
+        <div class="rs-legend small"><span class="chip attended">✓ Attended</span><span class="chip absent">✗ Absent</span><span class="chip pending">Signed up</span><span class="chip approved">🔒 Locked</span></div></div>
       <ul class="roster-list">${items}</ul>
     </section>`;
   }
@@ -362,7 +362,7 @@
     const dots = cap <= 8 ? Array.from({ length: cap }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('') : '';
     return `<button class="slot ${lv} ${mine ? 'mine' : ''} ${past ? 'past' : ''}" style="${style}" data-act="open" data-slot="${s.slotId}"
         title="${esc(s.label)} · ${n}/${cap} registered">
-      <span class="s-title">${esc(s.label)}${mine ? `<span class="s-badge ${mine.status}">${mine.status === 'approved' ? '✓' : '⏳'}</span>` : ''}</span>
+      <span class="s-title">${esc(s.label)}${mine ? `<span class="s-badge ${mine.status}">${mine.status === 'approved' ? '🔒' : '✓'}</span>` : ''}</span>
       <span class="s-time">${s.start}–${s.end}</span>
       <span class="s-count"><span class="dots">${dots}</span>${n}/${cap}${n >= cap ? ' · Full' : ''}</span>
     </button>`;
@@ -390,15 +390,16 @@
     const active = regs.filter(r => r.status === 'pending' || r.status === 'approved');
     const n = active.length, cap = s.capacity, lv = level(n, cap);
     const mine = myReg(s.slotId);
-    const canEdit = !past && weekOpen();
+    const locked = mine && mine.status === 'approved' && !isAdmin();
+    const canEdit = !past && weekOpen() && !locked;
     const people = regs.length ? regs.map(r => `
       <li class="${r.status}">
         <span class="avatar sm">${esc(String(r.name || '?').split(/\s+/).map(w => w[0]).slice(-2).join('').toUpperCase())}</span>
         <div class="who-t"><b>${esc(r.name)}${r.email === S.user.email ? ' (you)' : ''}</b>
           ${r.topic ? `<span class="topic">“${esc(r.topic)}”</span>` : '<span class="muted small">No topic yet</span>'}</div>
-        <span class="chip ${r.status}">${r.status}</span>
+        <span class="chip ${r.status}">${ST[r.status] || r.status}</span>
         ${isAdmin() ? `<span class="acts">
-          ${r.status !== 'approved' ? `<button class="btn xs ok" data-act="approve" data-id="${r.id}">Approve</button>` : ''}
+          ${r.status !== 'approved' ? `<button class="btn xs ok" data-act="approve" data-id="${r.id}">Approve &amp; lock</button>` : ''}
           ${r.status !== 'rejected' ? `<button class="btn xs danger" data-act="reject" data-id="${r.id}">Reject</button>` : ''}
         </span>` : ''}
       </li>`).join('') : '<li class="muted">Nobody has signed up yet – be the first!</li>';
@@ -407,14 +408,14 @@
     if (mine) {
       me = `
         <div class="me-box">
-          <h4>Your sign-up <span class="chip ${mine.status}">${mine.status}</span></h4>
+          <h4>Your sign-up <span class="chip ${mine.status}">${ST[mine.status] || mine.status}</span></h4>
           <label>Topic you want to discuss
             <textarea id="topic" maxlength="200" rows="2" ${canEdit ? '' : 'disabled'} placeholder="e.g. ${esc(TOPIC_IDEAS[0])}">${esc(mine.topic)}</textarea></label>
           ${canEdit ? `<div class="row">
             <button class="btn primary" data-act="save-topic" data-id="${mine.id}">Save topic</button>
             <button class="btn danger ghost" data-act="cancel-reg" data-id="${mine.id}">Cancel sign-up</button>
           </div>` : ''}
-          ${mine.status === 'pending' ? '<p class="muted small">Waiting for admin approval.</p>' : ''}
+          ${locked ? '<p class="muted small">🔒 The admin has approved and locked this sign-up, so it can no longer be changed. Ask an admin if you really need to change it.</p>' : (mine.status === 'pending' && !past ? '<p class="muted small">You&rsquo;re signed up – no approval needed. You can change the topic or cancel until the admin locks the schedule.</p>' : '')}
         </div>`;
     } else if (!canEdit) {
       me = `<div class="me-box"><p class="muted">${past ? 'This session has already taken place.' : 'Registration for this week is not open yet.'}</p></div>`;
@@ -435,7 +436,7 @@
       <div class="cap ${lv}"><div class="bar"><i style="width:${Math.min(100, n / cap * 100)}%"></i></div><b>${n}/${cap}</b> signed up</div>
       <h4>Members & topics</h4>
       <ul class="people">${people}</ul>
-      ${isAdmin() && regs.some(r => r.status === 'pending') ? `<div class="admin-row"><button class="btn ok" data-act="approve-slot" data-slot="${s.slotId}">Approve all</button></div>` : ''}
+      ${isAdmin() && regs.some(r => r.status === 'pending') ? `<div class="admin-row"><button class="btn ok" data-act="approve-slot" data-slot="${s.slotId}">Approve &amp; lock all</button></div>` : ''}
       ${me}`);
   }
 
@@ -460,18 +461,18 @@
         <td>${esc(r.name)}<br><small class="muted">${esc(r.email)}</small></td>
         <td>${r.topic ? esc(r.topic) : '<span class="muted">—</span>'}</td>
         <td>${activeRegs(s.slotId).length}/${s.capacity}</td>
-        <td class="nowrap"><button class="btn xs ok" data-act="approve" data-id="${r.id}">Approve</button>
+        <td class="nowrap"><button class="btn xs ok" data-act="approve" data-id="${r.id}">Approve &amp; lock</button>
           <button class="btn xs danger" data-act="reject" data-id="${r.id}">Reject</button></td>
-      </tr>`).join('') : '<tr><td colspan="6" class="muted center">No sign-ups waiting for approval 🎉</td></tr>';
+      </tr>`).join('') : '<tr><td colspan="6" class="muted center">Everything is locked 🎉</td></tr>';
 
     return `
     <section class="card">
       <div class="sec-head">
-        <div><h3>Pending approval (${pending.length})</h3>
-          <p class="muted small">Approve / Reject is saved to the <code>Registrations</code> sheet in Google Sheets.</p></div>
+        <div><h3>Not locked yet (${pending.length})</h3>
+          <p class="muted small">Sign-ups count right away – no approval needed. Approve before the week starts to lock the schedule: locked sign-ups can no longer be cancelled or edited by members. Saved to the <code>Registrations</code> sheet.</p></div>
         <div class="row">
-          <button class="btn" data-act="approve-selected">Approve selected</button>
-          <button class="btn ok" data-act="approve-all" ${pending.length ? '' : 'disabled'}>Approve all</button>
+          <button class="btn" data-act="approve-selected">Lock selected</button>
+          <button class="btn ok" data-act="approve-all" ${pending.length ? '' : 'disabled'}>Approve &amp; lock all</button>
         </div>
       </div>
       <div class="table-wrap"><table class="pend">
@@ -498,7 +499,7 @@
     if (s) {
       people = s.type === 'all'
         ? d.members.map(m => ({ email: m.email, name: m.name }))
-        : d.registrations.filter(r => r.slotId === s.slotId && r.status === 'approved').map(r => ({ email: r.email, name: r.name }));
+        : d.registrations.filter(r => r.slotId === s.slotId && (r.status === 'approved' || r.status === 'pending')).map(r => ({ email: r.email, name: r.name }));
       d.attendance.filter(a => a.slotId === s.slotId && !people.some(p => p.email === a.email)).forEach(a => people.push({ email: a.email, name: a.name, extra: true }));
     }
     const rows = people.length ? people.map(p => {
@@ -509,7 +510,7 @@
         <td>${a ? esc(a.source) : '—'}</td>
         <td><label class="switch"><input type="checkbox" data-act="att" data-email="${esc(p.email)}" ${a && a.present ? 'checked' : ''}><span></span></label></td>
       </tr>`;
-    }).join('') : '<tr><td colspan="4" class="muted center">No approved members for this session yet.</td></tr>';
+    }).join('') : '<tr><td colspan="4" class="muted center">Nobody signed up for this session.</td></tr>';
     return `
     <section class="card">
       <div class="sec-head">
@@ -553,7 +554,7 @@
         </div>
       </div>
       ${rv ? `<div class="table-wrap"><table class="review">
-        <thead><tr><th>Member</th><th>Signed up</th><th>Approved</th><th>Attended</th><th>Attendance</th><th>Weeks ≥${S.data.config.MIN_PER_WEEK}</th><th>Score</th><th>Comment</th></tr></thead>
+        <thead><tr><th>Member</th><th>Signed up</th><th>Locked</th><th>Attended</th><th>Attendance</th><th>Weeks ≥${S.data.config.MIN_PER_WEEK}</th><th>Score</th><th>Comment</th></tr></thead>
         <tbody>${rows}</tbody></table></div>` : '<p class="muted">Pick a month and click “Generate report”.</p>'}
     </section>`;
   }

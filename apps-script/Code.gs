@@ -23,7 +23,7 @@ const SHEETS = {
 
 const DEFAULT_CONFIG = [
   ['MIN_PER_WEEK', '2', 'Số buổi small group tối thiểu mỗi thành viên cần chọn mỗi tuần'],
-  ['AUTO_APPROVE', 'false', 'true = đăng ký được duyệt ngay, không cần admin'],
+  ['AUTO_APPROVE', 'false', 'true = đăng ký bị khoá (locked) ngay khi đăng ký'],
   ['ATTEND_MIN_MINUTES', '20', 'Số phút tối thiểu (từ file CSV điểm danh) để tính là có mặt'],
   ['REG_OPEN_WEEKS_AHEAD', '1', 'Được đăng ký trước tối đa bao nhiêu tuần'],
   ['TEAMS_WEBHOOK_URL', '', 'URL webhook của Teams Workflows ("Post to a channel when a webhook request is received"). Để trống = không gửi'],
@@ -159,10 +159,10 @@ const ACTIONS = {
         ['Member', user.name],
         ['Session', slotText_(week, slot)],
         ['Topic', cleanTopic_(p.topic) || '–'],
-        ['Status', auto ? 'Approved (auto)' : 'Waiting for admin approval'],
+        ['Status', auto ? 'Locked (auto)' : 'Signed up (not locked yet)'],
         ['Seats', taken + '/' + slot.capacity + (taken >= Number(slot.capacity) ? ' – FULL' : '')],
       ]];
-      return { week: weekData_(week, user), warnings: [], message: auto ? 'Signed up and approved' : 'Signed up – waiting for admin approval' };
+      return { week: weekData_(week, user), warnings: [], message: auto ? 'Signed up and locked' : 'Signed up ✓' };
     });
     if (note) notifyTeams_('register', '📝 New sign-up', note[0]);
     return res;
@@ -366,10 +366,10 @@ function buildReview_(month) {
     const mine = regs.filter(r => lc_(r.email) === email && r.status !== 'rejected');
     const approved = mine.filter(r => r.status === 'approved');
     const attended = att.filter(a => lc_(a.email) === email).length;
-    const weeksMet = weeks.filter(w => approved.filter(r => r.weekStart === w && slots[String(r.slotId)].type !== 'all').length >= min).length;
+    const weeksMet = weeks.filter(w => mine.filter(r => r.weekStart === w && slots[String(r.slotId)].type !== 'all').length >= min).length;
     const s = saved[email] || {};
     // Chỉ tính các buổi đã diễn ra để tỉ lệ chuyên cần không bị kéo xuống bởi buổi tương lai
-    const done = approved.filter(r => { const sl = slots[String(r.slotId)]; return slotDate_(r.weekStart, String(sl.day).toUpperCase()) + 'T' + hhmm_(sl.end) <= nowVN_(); });
+    const done = mine.filter(r => { const sl = slots[String(r.slotId)]; return slotDate_(r.weekStart, String(sl.day).toUpperCase()) + 'T' + hhmm_(sl.end) <= nowVN_(); });
     const expected = done.length + countAllSessions_(month, slots);
     return {
       email, name: m.name, team: m.team,
@@ -504,6 +504,7 @@ function assertOpen_(week, slot) {
 function assertOwner_(r, user) {
   if (!r) throw new Error('Sign-up not found');
   if (lc_(r.email) !== lc_(user.email) && user.role !== 'admin') throw new Error('Not allowed');
+  if (r.status === 'approved' && user.role !== 'admin') throw new Error('This sign-up is approved and locked – ask an admin to change it');
 }
 
 function cleanTopic_(t) {

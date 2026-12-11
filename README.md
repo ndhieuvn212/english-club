@@ -10,7 +10,7 @@ Dữ liệu lưu trong **Google Sheet** qua **Google Apps Script**.
 | Thành viên đăng nhập bằng **tên** (mật khẩu cũng là tên), chọn **≥ 2 buổi small group/tuần** | Tab Calendar, khung "My week" báo đạt/chưa đạt |
 | Mỗi khung giờ hiện **số người đã đăng ký** và đổi màu: xanh nhạt (trống) → xanh (ít) → vàng (gần đầy) → đỏ (đầy) | Lịch tuần |
 | Khi đăng ký: thêm **chủ đề muốn thảo luận** (tuỳ chọn, có gợi ý), sửa/huỷ được | Bấm vào khung giờ |
-| Admin **Approve / Reject** từng người, cả buổi, hoặc tất cả (ghi vào Google Sheet) | Tab Admin, hoặc ngay trong popup khung giờ |
+| Đăng ký có hiệu lực ngay, **không cần duyệt**. Admin **Approve & lock** (từng người, cả buổi, hoặc tất cả) để chốt lịch trước khi tuần bắt đầu – đã khoá thì thành viên không tự huỷ / sửa chủ đề được nữa | Tab Admin, hoặc ngay trong popup khung giờ |
 | Danh sách thành viên **chưa đủ 2 buổi** trong tuần | Tab Admin |
 | **Điểm danh**: tick tay, hoặc nhập file CSV (vd. Attendance report tải từ Teams) | Tab Admin → Điểm danh |
 | **Đánh giá cuối tháng**: số buổi đăng ký / được duyệt / có mặt, % chuyên cần, số tuần đạt ≥ 2 buổi, điểm 1–5 + nhận xét của admin → lưu vào sheet `MonthlyReview`, xuất CSV | Tab Admin → Đánh giá cuối tháng |
@@ -52,7 +52,7 @@ Reset dữ liệu demo: mở DevTools console → `MockApi.reset(); location.rel
    | `Config` | `MIN_PER_WEEK` (2), `AUTO_APPROVE` (false), `ATTEND_MIN_MINUTES` (20), `REG_OPEN_WEEKS_AHEAD` (1) |
    | `Slots` | 10 buổi small group + 1 buổi All Members như lịch gốc. Sửa giờ / sức chứa (`capacity`) / tắt buổi (`active`) trực tiếp ở đây |
    | `Members` | `email, name, team, role (admin/member/tutor), active` – **thêm 14 thành viên vào đây**. Cột `name` dùng để đăng nhập (mật khẩu = tên), nên tên không được trùng. Sửa tên admin cho đúng người |
-   | `Registrations` | Mỗi lượt đăng ký: tuần, buổi, chủ đề, trạng thái `pending/approved/rejected/cancelled` |
+   | `Registrations` | Mỗi lượt đăng ký: tuần, buổi, chủ đề, trạng thái `pending` (đã đăng ký, chưa khoá) / `approved` (đã khoá) / `rejected` / `cancelled` |
    | `Attendance` | Điểm danh: số phút, có mặt, nguồn (`csv/manual`) |
    | `MonthlyReview` | Báo cáo + điểm/nhận xét cuối tháng |
 
@@ -72,6 +72,7 @@ Reset dữ liệu demo: mở DevTools console → `MockApi.reset(); location.rel
 ### Thông báo lên Teams channel (tuỳ chọn)
 
 1. Trong Teams, mở channel muốn nhận thông báo → **⋯ → Workflows** → chọn mẫu **"Post to a channel when a webhook request is received"** → chọn team/channel → **Add workflow**. Copy URL webhook được tạo ra.
+   - **Muốn gửi vào group chat thay vì channel:** mở chính group chat đó → **⋯ (More options)** ở góc trên → **Workflows** → gõ tìm `webhook` → chọn mẫu **"Send webhook alerts to a chat"** (tên cũ: *Post to a chat when a webhook request is received*). Nếu không thấy: thanh bên trái → **Apps** → tìm **Workflows** → **Create** → tìm `webhook`; hoặc vào make.powerautomate.com → **Templates** → tìm `webhook chat`. Nếu vẫn không có, có thể IT đã chặn app Workflows. Payload giống hệt nên không cần sửa code.
 2. Dán URL vào sheet `Config` → key `TEAMS_WEBHOOK_URL` (nếu chưa có key này, chạy lại `setup` để thêm).
 3. Trong Apps Script, chạy hàm `testTeams` 1 lần → cấp quyền *"Connect to an external service"* → channel sẽ nhận 1 tin test.
 4. **Deploy → Manage deployments → Edit → New version** để web app dùng code mới.
@@ -114,11 +115,11 @@ Trang sẽ có ở `https://<org>.github.io/<repo>/`.
 ## 4. Vận hành hằng tuần
 
 1. **Thứ 6 – Chủ nhật**: trang tự mở lịch **tuần sau**; thành viên chọn ≥ 2 buổi + chủ đề.
-2. **Đầu tuần**: admin vào tab Admin → xem danh sách *Chờ duyệt* và *Chưa đủ 2 buổi* → **Approve tất cả**. Gửi link họp cho các buổi như hiện tại (thủ công).
+2. **Trước khi tuần bắt đầu** (cuối tuần trước): admin vào tab Admin → xem *Not locked yet* và *Fewer than 2 sessions* → **Approve & lock all** để chốt lịch. Sau khi khoá, thành viên không tự đổi được nữa. Gửi link họp cho các buổi như hiện tại (thủ công).
 3. Sau mỗi buổi: admin tick điểm danh hoặc nhập file CSV.
 4. **Cuối tháng**: tab Admin → Đánh giá cuối tháng → **Tạo báo cáo** → chấm điểm + nhận xét → **Lưu đánh giá** / **Xuất CSV**.
 
-Muốn bỏ bước duyệt: đặt `AUTO_APPROVE = true` trong sheet `Config` (đăng ký xong là được duyệt luôn).
+Muốn khoá ngay khi đăng ký: đặt `AUTO_APPROVE = true` trong sheet `Config`.
 
 ## Bảo mật – lưu ý
 

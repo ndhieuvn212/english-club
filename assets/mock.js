@@ -111,13 +111,13 @@ window.MockApi = (function () {
       const mine = regs.filter(r => r.email === m.email);
       const approved = mine.filter(r => r.status === 'approved');
       const attended = att.filter(a => a.email === m.email).length;
-      const done = approved.filter(r => slotDate(r.weekStart, slots[r.slotId].day) + 'T' + slots[r.slotId].end <= vnNow());
+      const done = mine.filter(r => slotDate(r.weekStart, slots[r.slotId].day) + 'T' + slots[r.slotId].end <= vnNow());
       const expected = done.length + allCount;
       const s = saved[m.email] || {};
       return {
         email: m.email, name: m.name, team: m.team, registered: mine.length, approved: approved.length, attended,
         attendanceRate: expected ? Math.round(attended / expected * 100) : 0,
-        weeksMetTarget: weeks.filter(w => approved.filter(r => r.weekStart === w && slots[r.slotId].type !== 'all').length >= MIN_PER_WEEK).length,
+        weeksMetTarget: weeks.filter(w => mine.filter(r => r.weekStart === w && slots[r.slotId].type !== 'all').length >= MIN_PER_WEEK).length,
         weeks: weeks.length, rating: s.rating || '', comment: s.comment || '',
       };
     });
@@ -141,17 +141,19 @@ window.MockApi = (function () {
       if (regs.some(r => r.email === u.email)) throw new Error('You have already signed up for this session');
       if (regs.length >= slot.capacity) throw new Error('This session is full');
       db.registrations.push({ id: uid(), weekStart: w, slotId: slot.slotId, email: u.email, name: u.name, topic: String(p.topic || '').trim().slice(0, 200), status: 'pending', createdAt: vnNow() });
-      return { week: weekData(db, w, u), warnings: [], message: 'Signed up – waiting for admin approval' };
+      return { week: weekData(db, w, u), warnings: [], message: 'Signed up ✓' };
     },
     updateTopic(db, p, u) {
       const r = db.registrations.find(x => x.id === p.id);
       if (!r || (r.email !== u.email && u.role !== 'admin')) throw new Error('Not allowed');
+      if (r.status === 'approved' && u.role !== 'admin') throw new Error('This sign-up is approved and locked – ask an admin to change it');
       r.topic = String(p.topic || '').trim().slice(0, 200);
       return { week: weekData(db, r.weekStart, u), warnings: [], message: 'Topic updated' };
     },
     cancel(db, p, u) {
       const r = db.registrations.find(x => x.id === p.id);
       if (!r || (r.email !== u.email && u.role !== 'admin')) throw new Error('Not allowed');
+      if (r.status === 'approved' && u.role !== 'admin') throw new Error('This sign-up is approved and locked – ask an admin to change it');
       if (u.role !== 'admin') assertOpen(r.weekStart, db.slots.find(s => s.slotId === r.slotId));
       r.status = 'cancelled';
       return { week: weekData(db, r.weekStart, u), warnings: [], message: 'Sign-up cancelled' };
