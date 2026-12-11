@@ -46,7 +46,7 @@ const DEFAULT_SLOTS = [
   ['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE'],
 ];
 
-const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport'];
+const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams'];
 
 /* =============================================================
  * Setup & triggers (chạy tay trong editor)
@@ -359,6 +359,18 @@ const ACTIONS = {
   },
 
   // Gửi báo cáo của 1 tuần (ai đăng ký mấy buổi, có mặt / vắng) lên Teams channel.
+  // Nút "🔔 Test Teams": gửi 1 tin ngắn để kiểm tra kết nối.
+  testTeams(p, user) {
+    postTeamsCard_({
+      $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', type: 'AdaptiveCard', version: '1.4',
+      body: [
+        { type: 'TextBlock', text: '🔔 English Club – test message', weight: 'Bolder', size: 'Medium', wrap: true },
+        { type: 'TextBlock', text: 'The Teams connection works. Sent by ' + user.name + ' at ' + nowVN_().replace('T', ' ') + ' (GMT+7).', isSubtle: true, wrap: true },
+      ],
+    });
+    return { message: 'Test message sent to Teams ✓' };
+  },
+
   weekReport(p, user) {
     const week = validWeek_(p.weekStart, true);
     return { weekStart: week, min: Number(cfg_().MIN_PER_WEEK || 2), rows: weekRows_(week, user) };

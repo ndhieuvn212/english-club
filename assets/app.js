@@ -690,7 +690,9 @@
         <div class="row">
           <input type="date" value="${w}" data-act="rep-week" title="Any day of the week">
           <button class="btn" data-act="load-week-rep">Generate report</button>
-          ${wr ? '<button class="btn ghost" data-act="export-week-rep">Export CSV</button><button class="btn ok" data-act="send-week">📤 Send to Teams</button>' : ''}
+          ${wr ? '<button class="btn ghost" data-act="export-week-rep">Export CSV</button>' : ''}
+          <button class="btn ok" data-act="send-week">📤 Send to Teams</button>
+          <button class="btn ghost" data-act="test-teams" title="Send a short test message to check the Teams connection">🔔 Test Teams</button>
         </div>
       </div>
       ${wr ? `<p class="small">Week <b>${dm(w)} – ${dm(addDays(w, 6))}</b>: ${wr.rows.filter(r => r.n).length}/${wr.rows.length} members signed up · ${sum('n')} sign-ups · ${sum('attended')} attended · ${sum('absent')} absent · <b>${wr.rows.filter(r => r.n < min).length}</b> below ${min} sessions</p>
@@ -733,10 +735,11 @@
         <div class="row">
           <input type="month" value="${S.month}" data-act="month">
           <button class="btn" data-act="load-review">Generate report</button>
-          ${rv ? '<button class="btn ghost" data-act="export-review">Export CSV</button><button class="btn primary" data-act="save-review">Save review</button><button class="btn ok" data-act="send-review">📤 Send to Teams</button>' : ''}
+          ${rv ? '<button class="btn ghost" data-act="export-review">Export CSV</button><button class="btn primary" data-act="save-review">Save review</button>' : ''}
+          <button class="btn ok" data-act="send-review">📤 Send to Teams</button>
         </div>
       </div>
-      ${rv ? `<label class="small muted send-opt"><input type="checkbox" id="rv-comments"> Include comments when sending to Teams</label>` : ''}
+      <label class="small muted send-opt"><input type="checkbox" id="rv-comments"> Include comments when sending to Teams</label>
       ${rv ? `<div class="table-wrap"><table class="review">
         <thead><tr><th>Member</th><th>Signed up</th><th>Locked</th><th>Attended</th><th>Attendance</th><th>Weeks ≥${S.data.config.MIN_PER_WEEK}</th><th>Score</th><th>Comment</th></tr></thead>
         <tbody>${rows}</tbody></table></div>` : '<p class="muted">Pick a month and click “Generate report”.</p>'}
@@ -844,10 +847,11 @@
     },
     'send-review': async () => {
       const comments = !!($('#rv-comments') || {}).checked;
-      if (!confirm(`Send the ${S.review.month} review to the Teams channel?\nIt shows each member's attendance and score${comments ? ' and comment' : ''}. Your current scores are saved first.`)) return;
+      const rv = S.review && S.review.month === S.month ? S.review : null;
+      if (!confirm(`Send the ${S.month} review to the Teams channel?\nIt shows each member's attendance and score${comments ? ' and comment' : ''}.${rv ? ' Your current scores are saved first.' : ''}`)) return;
       try {
         setBusy(true);
-        const r = await api('sendReview', { month: S.review.month, comments, rows: S.review.rows.map(x => ({ email: x.email, rating: x.rating, comment: x.comment })) });
+        const r = await api('sendReview', { month: S.month, comments, rows: rv ? rv.rows.map(x => ({ email: x.email, rating: x.rating, comment: x.comment })) : null });
         S.review = r; toast(r.message || 'Sent', 'ok');
       } catch (e) { handleErr(e); } finally { setBusy(false); render(); }
     },
@@ -857,9 +861,12 @@
     },
     'export-week-rep': () => exportWeekReport(),
     'send-week': async () => {
-      const w = S.weekRep.weekStart;
+      const w = S.repWeek || mondayOf(nowStr().slice(0, 10));
       if (!confirm(`Send the report for week ${dm(w)} – ${dm(addDays(w, 6))} to the Teams channel?\nIt lists who signed up for how many sessions, who attended and who was absent.`)) return;
       try { setBusy(true); const r = await api('sendWeekReport', { weekStart: w }); S.weekRep = r; toast(r.message || 'Sent', 'ok'); } catch (e) { handleErr(e); } finally { setBusy(false); render(); }
+    },
+    'test-teams': async () => {
+      try { setBusy(true); const r = await api('testTeams', {}); toast(r.message || 'Sent', 'ok'); } catch (e) { handleErr(e); } finally { setBusy(false); render(); }
     },
     'export-review': exportReview,
   };
