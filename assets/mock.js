@@ -79,7 +79,7 @@ window.MockApi = (function () {
   }
 
   function assertOpen(w, slot) {
-    if (slotDate(w, slot.day) + 'T' + slot.start <= vnNow()) throw new Error('Buổi này đã bắt đầu hoặc đã qua');
+    if (slotDate(w, slot.day) + 'T' + slot.start <= vnNow()) throw new Error('This session has already started or ended');
   }
 
   function upsertAtt(db, w, slot, email, minutes, source, present) {
@@ -127,34 +127,34 @@ window.MockApi = (function () {
     login(db, p) {
       const key = nameKey(p.name);
       const m = db.members.find(x => nameKey(x.name) === key);
-      if (!key || !m || nameKey(p.password) !== key) throw new Error('Tên hoặc mật khẩu không đúng');
+      if (!key || !m || nameKey(p.password) !== key) throw new Error('Wrong name or password');
       return { token: 'mock:' + m.email, user: { email: m.email, name: m.name, team: m.team, role: m.role } };
     },
     getWeek: (db, p, u) => weekData(db, p.weekStart, u),
     register(db, p, u) {
       const w = mondayOf(p.weekStart);
-      if (w > addDays(mondayOf(vnNow().slice(0, 10)), 7 * AHEAD)) throw new Error('Chưa mở đăng ký cho tuần này');
+      if (w > addDays(mondayOf(vnNow().slice(0, 10)), 7 * AHEAD)) throw new Error('Registration for this week is not open yet');
       const slot = db.slots.find(s => s.slotId === p.slotId);
-      if (!slot || slot.type === 'all') throw new Error('Không đăng ký được buổi này');
+      if (!slot || slot.type === 'all') throw new Error('You cannot sign up for this session');
       assertOpen(w, slot);
       const regs = active(db, w, slot.slotId);
-      if (regs.some(r => r.email === u.email)) throw new Error('Bạn đã đăng ký buổi này rồi');
-      if (regs.length >= slot.capacity) throw new Error('Buổi này đã đủ người');
+      if (regs.some(r => r.email === u.email)) throw new Error('You have already signed up for this session');
+      if (regs.length >= slot.capacity) throw new Error('This session is full');
       db.registrations.push({ id: uid(), weekStart: w, slotId: slot.slotId, email: u.email, name: u.name, topic: String(p.topic || '').trim().slice(0, 200), status: 'pending', createdAt: vnNow() });
-      return { week: weekData(db, w, u), warnings: [], message: 'Đã đăng ký – chờ admin duyệt' };
+      return { week: weekData(db, w, u), warnings: [], message: 'Signed up – waiting for admin approval' };
     },
     updateTopic(db, p, u) {
       const r = db.registrations.find(x => x.id === p.id);
-      if (!r || (r.email !== u.email && u.role !== 'admin')) throw new Error('Không có quyền');
+      if (!r || (r.email !== u.email && u.role !== 'admin')) throw new Error('Not allowed');
       r.topic = String(p.topic || '').trim().slice(0, 200);
-      return { week: weekData(db, r.weekStart, u), warnings: [], message: 'Đã cập nhật chủ đề' };
+      return { week: weekData(db, r.weekStart, u), warnings: [], message: 'Topic updated' };
     },
     cancel(db, p, u) {
       const r = db.registrations.find(x => x.id === p.id);
-      if (!r || (r.email !== u.email && u.role !== 'admin')) throw new Error('Không có quyền');
+      if (!r || (r.email !== u.email && u.role !== 'admin')) throw new Error('Not allowed');
       if (u.role !== 'admin') assertOpen(r.weekStart, db.slots.find(s => s.slotId === r.slotId));
       r.status = 'cancelled';
-      return { week: weekData(db, r.weekStart, u), warnings: [], message: 'Đã huỷ đăng ký' };
+      return { week: weekData(db, r.weekStart, u), warnings: [], message: 'Sign-up cancelled' };
     },
     approve(db, p, u) { return setStatus(db, p, u, 'approved'); },
     reject(db, p, u) { return setStatus(db, p, u, 'rejected'); },
@@ -162,7 +162,7 @@ window.MockApi = (function () {
       const w = mondayOf(p.weekStart), s = db.slots.find(x => x.slotId === p.slotId);
       let n = 0;
       (p.records || []).forEach(r => { if (upsertAtt(db, w, s, r.email, r.minutes, 'csv')) n++; });
-      return { week: weekData(db, w, u), warnings: [], message: 'Đã nhập ' + n + ' thành viên từ file' };
+      return { week: weekData(db, w, u), warnings: [], message: 'Imported ' + n + ' members from the file' };
     },
     setAttendance(db, p, u) {
       const w = mondayOf(p.weekStart);
@@ -176,7 +176,7 @@ window.MockApi = (function () {
         if (ex) Object.assign(ex, { rating: e.rating, comment: e.comment, reviewedBy: u.email });
         else db.reviews.push({ month: p.month, email: e.email, rating: e.rating, comment: e.comment, reviewedBy: u.email });
       });
-      return { month: p.month, rows: review(db, p.month), message: 'Đã lưu đánh giá tháng ' + p.month };
+      return { month: p.month, rows: review(db, p.month), message: 'Saved review for ' + p.month };
     },
   };
 
@@ -186,7 +186,7 @@ window.MockApi = (function () {
       if (!ids.includes(r.id) || r.status === 'cancelled') return;
       r.status = status;
     });
-    return { week: weekData(db, p.weekStart, u), warnings: [], message: (status === 'approved' ? 'Đã duyệt ' : 'Đã từ chối ') + ids.length + ' đăng ký' };
+    return { week: weekData(db, p.weekStart, u), warnings: [], message: (status === 'approved' ? 'Approved ' : 'Rejected ') + ids.length + ' sign-up(s)' };
   }
 
   const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview'];
@@ -199,7 +199,7 @@ window.MockApi = (function () {
     let user = null;
     if (action !== 'login') {
       user = userFrom(db, token);
-      if (ADMIN.includes(action) && user.role !== 'admin') throw new Error('Chỉ admin mới làm được thao tác này');
+      if (ADMIN.includes(action) && user.role !== 'admin') throw new Error('Only admins can do this');
     }
     const out = fn(db, payload, user);
     save(db);

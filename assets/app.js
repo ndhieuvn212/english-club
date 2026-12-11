@@ -18,7 +18,7 @@
   const ymd = d => d.toISOString().slice(0, 10);
   const addDays = (s, n) => { const d = parseYmd(s); d.setUTCDate(d.getUTCDate() + n); return ymd(d); };
   const mondayOf = s => addDays(s, -((parseYmd(s).getUTCDay() + 6) % 7));
-  // Từ thứ 6 trở đi mặc định mở lịch tuần sau (thành viên chọn buổi cho tuần mới)
+  // From Friday on, open next week by default (members pick sessions for the new week)
   const defaultWeek = () => { const t = vnNow().slice(0, 10); const wd = (parseYmd(t).getUTCDay() + 6) % 7; return addDays(mondayOf(t), wd >= 4 ? 7 : 0); };
   const dm = s => { const d = parseYmd(s); return d.getUTCDate() + '/' + (d.getUTCMonth() + 1); };
   const toMin = t => { const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); };
@@ -42,7 +42,7 @@
     if (DEMO) return window.MockApi.call(action, payload || {}, S.token);
     const res = await fetch(CFG.API_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // tránh CORS preflight với Apps Script
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // avoids a CORS preflight with Apps Script
       body: JSON.stringify({ action, payload: payload || {}, token: S.token }),
     });
     const j = await res.json();
@@ -52,7 +52,7 @@
 
   function handleErr(e) {
     const msg = (e && e.message) || String(e);
-    if (/Invalid session|Session expired/.test(msg)) { logout(); toast('Phiên đăng nhập đã hết hạn, hãy đăng nhập lại', 'warn'); return; }
+    if (/Invalid session|Session expired/.test(msg)) { logout(); toast('Your session has expired, please sign in again', 'warn'); return; }
     toast(msg, 'err');
   }
 
@@ -131,11 +131,11 @@
       <form class="card login" id="login-form">
         <div class="logo">EN</div>
         <h1>${esc(CFG.CLUB_NAME || 'ENGLISH CLUB')}</h1>
-        <p class="muted">Đăng nhập để chọn buổi English trong tuần</p>
-        <label>Tên<input name="name" required autocomplete="username" placeholder="VD: Nguyễn Văn An"></label>
-        <label>Mật khẩu <span class="muted small">(chính là tên của bạn)</span><input name="password" type="password" required autocomplete="current-password"></label>
-        <button class="btn primary block" type="submit">Đăng nhập</button>
-        ${DEMO ? `<div class="demo-hint"><b>Demo mode</b> – chưa kết nối Google Sheet.<br>Thử tên <code>Admin</code> (admin) hoặc <code>Nguyễn Văn An</code> – mật khẩu giống tên.</div>` : '<p class="muted small">Có dấu hay không dấu, hoa hay thường đều được.</p>'}
+        <p class="muted">Sign in to pick your English sessions for the week</p>
+        <label>Name<input name="name" required autocomplete="username" placeholder="e.g. Nguyễn Văn An"></label>
+        <label>Password <span class="muted small">(same as your name)</span><input name="password" type="password" required autocomplete="current-password"></label>
+        <button class="btn primary block" type="submit">Sign in</button>
+        ${DEMO ? `<div class="demo-hint"><b>Demo mode</b> – not connected to Google Sheets.<br>Try <code>Admin</code> (admin) or <code>Nguyễn Văn An</code> – the password is the same as the name.</div>` : '<p class="muted small">Accents and capital letters are optional.</p>'}
       </form>
     </div>`;
   }
@@ -153,7 +153,7 @@
       <div class="who">
         <span class="avatar">${esc(initials)}</span>
         <div><b>${esc(u.name)}</b><small>${u.role === 'admin' ? 'Admin' : esc(u.team || 'Member')}</small></div>
-        <button class="btn ghost sm" data-act="logout">Đăng xuất</button>
+        <button class="btn ghost sm" data-act="logout">Sign out</button>
       </div>
     </header>`;
   }
@@ -172,15 +172,15 @@
     const ws = S.data.weekStart, we = addDays(ws, 6);
     const cur = mondayOf(nowStr().slice(0, 10));
     let status;
-    if (ws < cur) status = '<span class="pill past">Tuần đã qua</span>';
-    else if (!weekOpen()) status = '<span class="pill closed">Chưa mở đăng ký</span>';
-    else status = '<span class="pill open">Đang mở đăng ký</span>';
+    if (ws < cur) status = '<span class="pill past">Past week</span>';
+    else if (!weekOpen()) status = '<span class="pill closed">Registration not open yet</span>';
+    else status = '<span class="pill open">Registration open</span>';
     return `
     <div class="weekbar">
-      <button class="btn icon" data-act="week" data-d="-1" aria-label="Tuần trước">‹</button>
+      <button class="btn icon" data-act="week" data-d="-1" aria-label="Previous week">‹</button>
       <div class="wk"><b>Week ${dm(ws)} – ${dm(we)}/${we.slice(0, 4)}</b>${status}</div>
-      <button class="btn icon" data-act="week" data-d="1" aria-label="Tuần sau">›</button>
-      ${ws !== cur ? '<button class="btn ghost sm" data-act="thisweek">Tuần này</button>' : ''}
+      <button class="btn icon" data-act="week" data-d="1" aria-label="Next week">›</button>
+      ${ws !== cur ? '<button class="btn ghost sm" data-act="thisweek">This week</button>' : ''}
     </div>`;
   }
 
@@ -195,15 +195,15 @@
         <span class="chip ${r.status}">${r.status === 'approved' ? 'Approved' : 'Pending'}</span>
         ${r.topic ? `<span class="topic">“${esc(r.topic)}”</span>` : ''}
       </li>`;
-    }).join('') : '<li class="muted">Bạn chưa chọn buổi nào tuần này – bấm vào một khung giờ trên lịch để đăng ký.</li>';
+    }).join('') : '<li class="muted">You haven&rsquo;t picked any sessions this week – click a time slot on the calendar to sign up.</li>';
     return `
     <section class="card my ${ok ? 'ok' : ''}">
       <div class="my-head">
         <div>
           <h3>My week</h3>
-          <p class="muted small">Chọn ít nhất <b>${min}</b> buổi small group mỗi tuần. Buổi All Members được mời tự động.</p>
+          <p class="muted small">Pick at least <b>${min}</b> small-group sessions each week. Everyone is automatically invited to the All Members session.</p>
         </div>
-        <div class="score"><b>${picks.length}</b>/${min}<small>${ok ? 'Đạt' : 'Chưa đủ'}</small></div>
+        <div class="score"><b>${picks.length}</b>/${min}<small>${ok ? 'Done' : 'Not yet'}</small></div>
       </div>
       <div class="bar"><i style="width:${pct}%"></i></div>
       <ul class="picks">${list}</ul>
@@ -232,12 +232,12 @@
     ${myPanel()}
     <section class="card cal-card">
       <div class="legend">
-        <span><i class="sw empty"></i>Còn trống</span>
-        <span><i class="sw low"></i>Ít người</span>
-        <span><i class="sw mid"></i>Gần đầy</span>
-        <span><i class="sw full"></i>Đã đầy</span>
+        <span><i class="sw empty"></i>Empty</span>
+        <span><i class="sw low"></i>Few people</span>
+        <span><i class="sw mid"></i>Almost full</span>
+        <span><i class="sw full"></i>Full</span>
         <span><i class="sw all"></i>All Members</span>
-        <span><i class="sw mine"></i>Buổi của bạn</span>
+        <span><i class="sw mine"></i>Your sessions</span>
       </div>
       <div class="cal-scroll">
         <div class="cal">
@@ -251,7 +251,7 @@
       <div class="stats">
         <div><small>Small Group / week</small><b>${d.slots.filter(s => s.type === 'small').length} sessions</b></div>
         <div><small>All Members / week</small><b>${d.slots.filter(s => s.type === 'all').length} session</b></div>
-        <div><small>Đăng ký tuần này</small><b>${d.registrations.filter(r => r.status === 'pending' || r.status === 'approved').length} lượt</b></div>
+        <div><small>Sign-ups this week</small><b>${d.registrations.filter(r => r.status === 'pending' || r.status === 'approved').length}</b></div>
       </div>
     </section>`;
   }
@@ -290,11 +290,11 @@
           <h2>${esc(s.label)} ${s.type === 'all' ? '<span class="pill allp">All Members</span>' : ''}</h2>
           <p class="muted">${DAY_LONG[s.day]} ${dm(date)}/${date.slice(0, 4)} · ${s.start}–${s.end} (GMT+7)</p>
         </div>
-        <button class="btn icon" data-act="close" aria-label="Đóng">×</button>
+        <button class="btn icon" data-act="close" aria-label="Close">×</button>
       </header>`;
     if (s.type === 'all') {
       return wrapModal(`${head}
-        <p>Buổi sinh hoạt chung cho cả ${S.data.memberCount} thành viên – không cần đăng ký, mọi người đều tham gia.</p>`);
+        <p>A shared session for all ${S.data.memberCount} members – no sign-up needed, everyone joins.</p>`);
     }
     const regs = S.data.registrations.filter(r => r.slotId === s.slotId);
     const active = regs.filter(r => r.status === 'pending' || r.status === 'approved');
@@ -304,48 +304,48 @@
     const people = regs.length ? regs.map(r => `
       <li class="${r.status}">
         <span class="avatar sm">${esc(String(r.name || '?').split(/\s+/).map(w => w[0]).slice(-2).join('').toUpperCase())}</span>
-        <div class="who-t"><b>${esc(r.name)}${r.email === S.user.email ? ' (bạn)' : ''}</b>
-          ${r.topic ? `<span class="topic">“${esc(r.topic)}”</span>` : '<span class="muted small">Chưa có chủ đề</span>'}</div>
+        <div class="who-t"><b>${esc(r.name)}${r.email === S.user.email ? ' (you)' : ''}</b>
+          ${r.topic ? `<span class="topic">“${esc(r.topic)}”</span>` : '<span class="muted small">No topic yet</span>'}</div>
         <span class="chip ${r.status}">${r.status}</span>
         ${isAdmin() ? `<span class="acts">
           ${r.status !== 'approved' ? `<button class="btn xs ok" data-act="approve" data-id="${r.id}">Approve</button>` : ''}
           ${r.status !== 'rejected' ? `<button class="btn xs danger" data-act="reject" data-id="${r.id}">Reject</button>` : ''}
         </span>` : ''}
-      </li>`).join('') : '<li class="muted">Chưa có ai đăng ký – hãy là người đầu tiên!</li>';
+      </li>`).join('') : '<li class="muted">Nobody has signed up yet – be the first!</li>';
 
     let me;
     if (mine) {
       me = `
         <div class="me-box">
-          <h4>Đăng ký của bạn <span class="chip ${mine.status}">${mine.status}</span></h4>
-          <label>Chủ đề muốn thảo luận
-            <textarea id="topic" maxlength="200" rows="2" ${canEdit ? '' : 'disabled'} placeholder="VD: ${esc(TOPIC_IDEAS[0])}">${esc(mine.topic)}</textarea></label>
+          <h4>Your sign-up <span class="chip ${mine.status}">${mine.status}</span></h4>
+          <label>Topic you want to discuss
+            <textarea id="topic" maxlength="200" rows="2" ${canEdit ? '' : 'disabled'} placeholder="e.g. ${esc(TOPIC_IDEAS[0])}">${esc(mine.topic)}</textarea></label>
           ${canEdit ? `<div class="row">
-            <button class="btn primary" data-act="save-topic" data-id="${mine.id}">Lưu chủ đề</button>
-            <button class="btn danger ghost" data-act="cancel-reg" data-id="${mine.id}">Huỷ đăng ký</button>
+            <button class="btn primary" data-act="save-topic" data-id="${mine.id}">Save topic</button>
+            <button class="btn danger ghost" data-act="cancel-reg" data-id="${mine.id}">Cancel sign-up</button>
           </div>` : ''}
-          ${mine.status === 'pending' ? '<p class="muted small">Đang chờ admin duyệt.</p>' : ''}
+          ${mine.status === 'pending' ? '<p class="muted small">Waiting for admin approval.</p>' : ''}
         </div>`;
     } else if (!canEdit) {
-      me = `<div class="me-box"><p class="muted">${past ? 'Buổi này đã diễn ra.' : 'Tuần này chưa mở đăng ký.'}</p></div>`;
+      me = `<div class="me-box"><p class="muted">${past ? 'This session has already taken place.' : 'Registration for this week is not open yet.'}</p></div>`;
     } else if (n >= cap) {
-      me = `<div class="me-box"><p class="muted">Buổi này đã đủ ${cap} người. Hãy chọn khung giờ màu xanh khác.</p></div>`;
+      me = `<div class="me-box"><p class="muted">This session is full (${cap} people). Please pick another green slot.</p></div>`;
     } else {
       me = `
         <div class="me-box">
-          <h4>Đăng ký buổi này</h4>
-          <label>Chủ đề muốn thảo luận <span class="muted small">(tuỳ chọn, tối đa 200 ký tự)</span>
-            <textarea id="topic" maxlength="200" rows="2" placeholder="VD: ${esc(TOPIC_IDEAS[Math.floor(Math.random() * TOPIC_IDEAS.length)])}"></textarea></label>
+          <h4>Sign up for this session</h4>
+          <label>Topic you want to discuss <span class="muted small">(optional, max 200 characters)</span>
+            <textarea id="topic" maxlength="200" rows="2" placeholder="e.g. ${esc(TOPIC_IDEAS[Math.floor(Math.random() * TOPIC_IDEAS.length)])}"></textarea></label>
           <div class="ideas">${TOPIC_IDEAS.map(t => `<button class="chip idea" data-act="idea">${esc(t)}</button>`).join('')}</div>
-          <button class="btn primary block" data-act="register" data-slot="${s.slotId}">Đăng ký (${n + 1}/${cap})</button>
+          <button class="btn primary block" data-act="register" data-slot="${s.slotId}">Sign up (${n + 1}/${cap})</button>
         </div>`;
     }
 
     return wrapModal(`${head}
-      <div class="cap ${lv}"><div class="bar"><i style="width:${Math.min(100, n / cap * 100)}%"></i></div><b>${n}/${cap}</b> đã đăng ký</div>
-      <h4>Thành viên & chủ đề</h4>
+      <div class="cap ${lv}"><div class="bar"><i style="width:${Math.min(100, n / cap * 100)}%"></i></div><b>${n}/${cap}</b> signed up</div>
+      <h4>Members & topics</h4>
       <ul class="people">${people}</ul>
-      ${isAdmin() && regs.some(r => r.status === 'pending') ? `<div class="admin-row"><button class="btn ok" data-act="approve-slot" data-slot="${s.slotId}">Approve tất cả</button></div>` : ''}
+      ${isAdmin() && regs.some(r => r.status === 'pending') ? `<div class="admin-row"><button class="btn ok" data-act="approve-slot" data-slot="${s.slotId}">Approve all</button></div>` : ''}
       ${me}`);
   }
 
@@ -372,27 +372,27 @@
         <td>${activeRegs(s.slotId).length}/${s.capacity}</td>
         <td class="nowrap"><button class="btn xs ok" data-act="approve" data-id="${r.id}">Approve</button>
           <button class="btn xs danger" data-act="reject" data-id="${r.id}">Reject</button></td>
-      </tr>`).join('') : '<tr><td colspan="6" class="muted center">Không có đăng ký nào chờ duyệt 🎉</td></tr>';
+      </tr>`).join('') : '<tr><td colspan="6" class="muted center">No sign-ups waiting for approval 🎉</td></tr>';
 
     return `
     <section class="card">
       <div class="sec-head">
-        <div><h3>Chờ duyệt (${pending.length})</h3>
-          <p class="muted small">Approve / Reject được ghi vào sheet <code>Registrations</code> trên Google Sheet.</p></div>
+        <div><h3>Pending approval (${pending.length})</h3>
+          <p class="muted small">Approve / Reject is saved to the <code>Registrations</code> sheet in Google Sheets.</p></div>
         <div class="row">
-          <button class="btn" data-act="approve-selected">Approve đã chọn</button>
-          <button class="btn ok" data-act="approve-all" ${pending.length ? '' : 'disabled'}>Approve tất cả</button>
+          <button class="btn" data-act="approve-selected">Approve selected</button>
+          <button class="btn ok" data-act="approve-all" ${pending.length ? '' : 'disabled'}>Approve all</button>
         </div>
       </div>
       <div class="table-wrap"><table>
-        <thead><tr><th><input type="checkbox" data-act="pick-all"></th><th>Buổi</th><th>Thành viên</th><th>Chủ đề</th><th>Sĩ số</th><th></th></tr></thead>
+        <thead><tr><th><input type="checkbox" data-act="pick-all"></th><th>Session</th><th>Member</th><th>Topic</th><th>Size</th><th></th></tr></thead>
         <tbody>${pendingRows}</tbody>
       </table></div>
     </section>
 
       <section class="card">
-        <h3>Chưa đủ ${min} buổi tuần này (${below.length}/${d.members.length})</h3>
-        <div class="chips">${below.length ? below.map(m => `<span class="chip warn">${esc(m.name)} · ${counts[m.email] || 0}</span>`).join('') : '<span class="muted">Tất cả đã đủ 👏</span>'}</div>
+        <h3>Fewer than ${min} sessions this week (${below.length}/${d.members.length})</h3>
+        <div class="chips">${below.length ? below.map(m => `<span class="chip warn">${esc(m.name)} · ${counts[m.email] || 0}</span>`).join('') : '<span class="muted">Everyone has enough 👏</span>'}</div>
       </section>
 
     ${attendanceSection()}
@@ -414,23 +414,23 @@
     const rows = people.length ? people.map(p => {
       const a = d.attendance.find(x => x.slotId === s.slotId && x.email === p.email);
       return `<tr>
-        <td>${esc(p.name)}${p.extra ? ' <span class="chip">không đăng ký</span>' : ''}<br><small class="muted">${esc(p.email)}</small></td>
-        <td>${a && a.minutes !== '' && a.minutes != null ? a.minutes + ' phút' : '—'}</td>
+        <td>${esc(p.name)}${p.extra ? ' <span class="chip">not signed up</span>' : ''}<br><small class="muted">${esc(p.email)}</small></td>
+        <td>${a && a.minutes !== '' && a.minutes != null ? a.minutes + ' min' : '—'}</td>
         <td>${a ? esc(a.source) : '—'}</td>
         <td><label class="switch"><input type="checkbox" data-act="att" data-email="${esc(p.email)}" ${a && a.present ? 'checked' : ''}><span></span></label></td>
       </tr>`;
-    }).join('') : '<tr><td colspan="4" class="muted center">Chưa có thành viên được duyệt cho buổi này.</td></tr>';
+    }).join('') : '<tr><td colspan="4" class="muted center">No approved members for this session yet.</td></tr>';
     return `
     <section class="card">
       <div class="sec-head">
-        <div><h3>Điểm danh</h3><p class="muted small">Tick tay từng người, hoặc nhập file điểm danh (.csv) – ví dụ <i>Attendance report</i> tải từ Teams.</p></div>
+        <div><h3>Attendance</h3><p class="muted small">Tick each person by hand, or import an attendance file (.csv) – e.g. the <i>Attendance report</i> downloaded from Teams.</p></div>
         <div class="row">
           <select data-act="att-slot">${slots.map(x => `<option value="${x.slotId}" ${x.slotId === S.attSlot ? 'selected' : ''}>${esc(x.label)} · ${x.day} ${dm(slotDate(x))} ${x.start}</option>`).join('')}</select>
-          <label class="btn">Nhập file CSV<input type="file" accept=".csv,.txt,text/csv" data-act="csv" hidden></label>
+          <label class="btn">Import CSV<input type="file" accept=".csv,.txt,text/csv" data-act="csv" hidden></label>
         </div>
       </div>
       <div class="table-wrap"><table>
-        <thead><tr><th>Thành viên</th><th>Thời lượng</th><th>Nguồn</th><th>Có mặt</th></tr></thead>
+        <thead><tr><th>Member</th><th>Duration</th><th>Source</th><th>Present</th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
     </section>`;
@@ -449,26 +449,26 @@
         <td><select data-i="${i}" data-f="rating">
           <option value="">–</option>${[5, 4, 3, 2, 1].map(v => `<option ${String(r.rating) === String(v) ? 'selected' : ''}>${v}</option>`).join('')}
         </select></td>
-        <td><input data-i="${i}" data-f="comment" value="${esc(r.comment)}" placeholder="Nhận xét…"></td>
+        <td><input data-i="${i}" data-f="comment" value="${esc(r.comment)}" placeholder="Comment…"></td>
       </tr>`).join('') : '';
     return `
     <section class="card">
       <div class="sec-head">
-        <div><h3>Đánh giá cuối tháng</h3>
-          <p class="muted small">Số liệu lấy từ đăng ký + điểm danh. Admin chấm điểm (1–5) và nhận xét, bấm Lưu để ghi vào sheet <code>MonthlyReview</code>. Mục tiêu: chuyên cần ≥ 90%.</p></div>
+        <div><h3>Monthly review</h3>
+          <p class="muted small">Figures come from sign-ups + attendance. The admin gives a score (1–5) and a comment, then clicks Save to write them to the <code>MonthlyReview</code> sheet. Target: attendance ≥ 90%.</p></div>
         <div class="row">
           <input type="month" value="${S.month}" data-act="month">
-          <button class="btn" data-act="load-review">Tạo báo cáo</button>
-          ${rv ? '<button class="btn ghost" data-act="export-review">Xuất CSV</button><button class="btn primary" data-act="save-review">Lưu đánh giá</button>' : ''}
+          <button class="btn" data-act="load-review">Generate report</button>
+          ${rv ? '<button class="btn ghost" data-act="export-review">Export CSV</button><button class="btn primary" data-act="save-review">Save review</button>' : ''}
         </div>
       </div>
       ${rv ? `<div class="table-wrap"><table class="review">
-        <thead><tr><th>Thành viên</th><th>Đăng ký</th><th>Được duyệt</th><th>Có mặt</th><th>Chuyên cần</th><th>Tuần đạt ≥${S.data.config.MIN_PER_WEEK}</th><th>Điểm</th><th>Nhận xét</th></tr></thead>
-        <tbody>${rows}</tbody></table></div>` : '<p class="muted">Chọn tháng và bấm “Tạo báo cáo”.</p>'}
+        <thead><tr><th>Member</th><th>Signed up</th><th>Approved</th><th>Attended</th><th>Attendance</th><th>Weeks ≥${S.data.config.MIN_PER_WEEK}</th><th>Score</th><th>Comment</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>` : '<p class="muted">Pick a month and click “Generate report”.</p>'}
     </section>`;
   }
 
-  /* ---------- CSV điểm danh ---------- */
+  /* ---------- Attendance CSV ---------- */
   async function parseAttendanceCsv(file) {
     const buf = await file.arrayBuffer();
     const b = new Uint8Array(buf);
@@ -483,7 +483,7 @@
       const re = /(\d+)\s*(h|hr|m|min|s|sec)\b/gi;
       while ((t = re.exec(line))) { found = true; const v = +t[1], u = t[2].toLowerCase(); sec += u[0] === 'h' ? v * 3600 : u[0] === 'm' ? v * 60 : v; }
       const mins = found ? Math.round(sec / 60) : null;
-      // Bảng Participants có tổng thời lượng – lấy giá trị lớn nhất để tránh cộng trùng với bảng activities
+      // The Participants table has total duration – take the max to avoid double counting with the activities table
       if (!(email in out) || (mins != null && (out[email] == null || mins > out[email]))) out[email] = mins;
     });
     return Object.keys(out).map(email => ({ email, minutes: out[email] }));
@@ -521,14 +521,14 @@
     idea: el => { const t = $('#topic'); if (t) { t.value = el.textContent; t.focus(); } },
     register: el => mutate('register', { slotId: el.dataset.slot, topic: ($('#topic') || {}).value || '' }),
     'save-topic': el => mutate('updateTopic', { id: el.dataset.id, topic: ($('#topic') || {}).value || '' }),
-    'cancel-reg': el => { if (confirm('Huỷ đăng ký buổi này?')) mutate('cancel', { id: el.dataset.id }); },
+    'cancel-reg': el => { if (confirm('Cancel your sign-up for this session?')) mutate('cancel', { id: el.dataset.id }); },
     approve: el => mutate('approve', { ids: [el.dataset.id] }),
-    reject: el => { if (confirm('Từ chối đăng ký này?')) mutate('reject', { ids: [el.dataset.id] }); },
+    reject: el => { if (confirm('Reject this sign-up?')) mutate('reject', { ids: [el.dataset.id] }); },
     'approve-slot': el => mutate('approve', { ids: S.data.registrations.filter(r => r.slotId === el.dataset.slot && r.status === 'pending').map(r => r.id) }),
     'approve-all': () => mutate('approve', { ids: S.data.registrations.filter(r => r.status === 'pending').map(r => r.id) }),
     'approve-selected': () => {
       const ids = [...document.querySelectorAll('.pick:checked')].map(x => x.value);
-      if (!ids.length) return toast('Chưa chọn đăng ký nào', 'warn');
+      if (!ids.length) return toast('No sign-ups selected', 'warn');
       mutate('approve', { ids });
     },
     'pick-all': el => document.querySelectorAll('.pick').forEach(x => { x.checked = el.checked; }),
@@ -539,7 +539,7 @@
       try {
         setBusy(true);
         const r = await api('saveReview', { month: S.review.month, rows: S.review.rows.map(x => ({ email: x.email, rating: x.rating, comment: x.comment })) });
-        S.review = r; toast(r.message || 'Đã lưu', 'ok');
+        S.review = r; toast(r.message || 'Saved', 'ok');
       } catch (e) { handleErr(e); } finally { setBusy(false); render(); }
     },
     'export-review': exportReview,
@@ -563,7 +563,7 @@
     else if (act === 'csv' && el.files[0]) {
       try {
         const records = await parseAttendanceCsv(el.files[0]);
-        if (!records.length) return toast('Không tìm thấy email nào trong file', 'warn');
+        if (!records.length) return toast('No emails found in the file', 'warn');
         mutate('importAttendance', { slotId: S.attSlot, records });
       } catch (err) { handleErr(err); }
     } else if (el.dataset && el.dataset.f && S.review) {

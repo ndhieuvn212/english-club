@@ -88,7 +88,7 @@ function doPost(e) {
     let user = null;
     if (req.action !== 'login') {
       user = verifyToken_(req.token);
-      if (ADMIN_ACTIONS.indexOf(req.action) >= 0 && user.role !== 'admin') throw new Error('Chỉ admin mới làm được thao tác này');
+      if (ADMIN_ACTIONS.indexOf(req.action) >= 0 && user.role !== 'admin') throw new Error('Only admins can do this');
     }
     out = { ok: true, data: fn(req.payload || {}, user) };
   } catch (err) {
@@ -113,7 +113,7 @@ const ACTIONS = {
     const found = rows_('Members').filter(m => m.name && isActive_(m) && nameKey_(m.name) === key);
     if (!key || found.length !== 1 || nameKey_(p.password) !== key) {
       Utilities.sleep(800);
-      throw new Error(found.length > 1 ? 'Có nhiều thành viên trùng tên – nhờ admin sửa tên trong sheet Members' : 'Tên hoặc mật khẩu không đúng');
+      throw new Error(found.length > 1 ? 'Several members share this name – ask an admin to fix the names in the Members sheet' : 'Wrong name or password');
     }
     const m = found[0];
     return { token: makeToken_(m.email), user: publicUser_(m) };
@@ -127,12 +127,12 @@ const ACTIONS = {
     return withLock_(() => {
       const week = validWeek_(p.weekStart);
       const slot = slotById_(p.slotId);
-      if (!slot || !isActive_(slot)) throw new Error('Không tìm thấy buổi học');
-      if (slot.type === 'all') throw new Error('Buổi All Members tự động mời tất cả, không cần đăng ký');
+      if (!slot || !isActive_(slot)) throw new Error('Session not found');
+      if (slot.type === 'all') throw new Error('Everyone is invited to the All Members session automatically, no sign-up needed');
       assertOpen_(week, slot);
       const regs = activeRegs_(week, slot.slotId);
-      if (regs.some(r => lc_(r.email) === lc_(user.email))) throw new Error('Bạn đã đăng ký buổi này rồi');
-      if (regs.length >= Number(slot.capacity)) throw new Error('Buổi này đã đủ người');
+      if (regs.some(r => lc_(r.email) === lc_(user.email))) throw new Error('You have already signed up for this session');
+      if (regs.length >= Number(slot.capacity)) throw new Error('This session is full');
       const auto = bool_(cfg_().AUTO_APPROVE);
       append_('Registrations', {
         id: Utilities.getUuid().slice(0, 8),
@@ -141,7 +141,7 @@ const ACTIONS = {
         createdAt: stamp_(), updatedAt: stamp_(),
         approvedBy: auto ? 'auto' : '', approvedAt: auto ? stamp_() : '',
       });
-      return { week: weekData_(week, user), warnings: [], message: auto ? 'Đã đăng ký và được duyệt' : 'Đã đăng ký – chờ admin duyệt' };
+      return { week: weekData_(week, user), warnings: [], message: auto ? 'Signed up and approved' : 'Signed up – waiting for admin approval' };
     });
   },
 
@@ -150,7 +150,7 @@ const ACTIONS = {
       const r = regById_(p.id);
       assertOwner_(r, user);
       update_('Registrations', r, { topic: cleanTopic_(p.topic), updatedAt: stamp_() });
-      return { week: weekData_(p.weekStart || r.weekStart, user), warnings: [], message: 'Đã cập nhật chủ đề' };
+      return { week: weekData_(p.weekStart || r.weekStart, user), warnings: [], message: 'Topic updated' };
     });
   },
 
@@ -160,7 +160,7 @@ const ACTIONS = {
       assertOwner_(r, user);
       if (user.role !== 'admin') assertOpen_(r.weekStart, slotById_(r.slotId));
       update_('Registrations', r, { status: 'cancelled', updatedAt: stamp_() });
-      return { week: weekData_(p.weekStart || r.weekStart, user), warnings: [], message: 'Đã huỷ đăng ký' };
+      return { week: weekData_(p.weekStart || r.weekStart, user), warnings: [], message: 'Sign-up cancelled' };
     });
   },
 
@@ -176,12 +176,12 @@ const ACTIONS = {
     return withLock_(() => {
       const week = validWeek_(p.weekStart, true);
       const slot = slotById_(p.slotId);
-      if (!slot) throw new Error('Không tìm thấy buổi học');
+      if (!slot) throw new Error('Session not found');
       let n = 0;
       (p.records || []).forEach(rec => {
         if (upsertAttendance_(week, slot, rec.email, rec.minutes, 'csv', null)) n++;
       });
-      return { week: weekData_(week, user), warnings: [], message: 'Đã nhập ' + n + ' thành viên từ file' };
+      return { week: weekData_(week, user), warnings: [], message: 'Imported ' + n + ' members from the file' };
     });
   },
 
@@ -201,7 +201,7 @@ const ACTIONS = {
   saveReview(p, user) {
     return withLock_(() => {
       saveReviewRows_(p.month, p.rows || [], user.email);
-      return { month: p.month, rows: buildReview_(p.month), message: 'Đã lưu đánh giá tháng ' + p.month };
+      return { month: p.month, rows: buildReview_(p.month), message: 'Saved review for ' + p.month };
     });
   },
 };
@@ -251,8 +251,8 @@ function setStatus_(p, user, status) {
       if (status === 'approved') { patch.approvedBy = user.email; patch.approvedAt = stamp_(); }
       update_('Registrations', r, patch);
     });
-    const verb = status === 'approved' ? 'duyệt' : 'từ chối';
-    return { week: weekData_(p.weekStart, user), warnings: [], message: 'Đã ' + verb + ' ' + ids.length + ' đăng ký' };
+    const verb = status === 'approved' ? 'Approved' : 'Rejected';
+    return { week: weekData_(p.weekStart, user), warnings: [], message: verb + ' ' + ids.length + ' sign-up(s)' };
   });
 }
 
@@ -261,7 +261,7 @@ function setStatus_(p, user, status) {
  * ============================================================= */
 
 function buildReview_(month) {
-  if (!/^\d{4}-\d{2}$/.test(month || '')) throw new Error('Tháng không hợp lệ (yyyy-MM)');
+  if (!/^\d{4}-\d{2}$/.test(month || '')) throw new Error('Invalid month (yyyy-MM)');
   const min = Number(cfg_().MIN_PER_WEEK || 2);
   const slots = {};
   rows_('Slots').forEach(s => { slots[String(s.slotId)] = s; });
@@ -398,23 +398,23 @@ function publicUser_(m) {
  * ============================================================= */
 
 function validWeek_(weekStart, allowAny) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart || '')) throw new Error('Tuần không hợp lệ');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart || '')) throw new Error('Invalid week');
   const week = mondayOf_(weekStart);
   if (allowAny) return week;
   const cur = mondayOf_(todayVN_());
   const maxWeek = addDays_(cur, 7 * Number(cfg_().REG_OPEN_WEEKS_AHEAD || 1));
-  if (week > maxWeek) throw new Error('Chưa mở đăng ký cho tuần này');
+  if (week > maxWeek) throw new Error('Registration for this week is not open yet');
   return week;
 }
 
 function assertOpen_(week, slot) {
-  if (!slot) throw new Error('Không tìm thấy buổi học');
-  if (slotDate_(week, String(slot.day).toUpperCase()) + 'T' + hhmm_(slot.start) <= nowVN_()) throw new Error('Buổi này đã bắt đầu hoặc đã qua');
+  if (!slot) throw new Error('Session not found');
+  if (slotDate_(week, String(slot.day).toUpperCase()) + 'T' + hhmm_(slot.start) <= nowVN_()) throw new Error('This session has already started or ended');
 }
 
 function assertOwner_(r, user) {
-  if (!r) throw new Error('Không tìm thấy đăng ký');
-  if (lc_(r.email) !== lc_(user.email) && user.role !== 'admin') throw new Error('Không có quyền');
+  if (!r) throw new Error('Sign-up not found');
+  if (lc_(r.email) !== lc_(user.email) && user.role !== 'admin') throw new Error('Not allowed');
 }
 
 function cleanTopic_(t) {
