@@ -2,7 +2,7 @@
 // Chỉ dùng khi APP_CONFIG.API_URL để trống. Logic giống apps-script/Code.gs.
 window.MockApi = (function () {
   'use strict';
-  const KEY = 'ec_mock_db_v4';
+  const KEY = 'ec_mock_db_v5';
   const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
   const MIN_PER_WEEK = 2, AHEAD = 1, ATTEND_MIN = 20;
 
@@ -27,7 +27,7 @@ window.MockApi = (function () {
       members.push({ email: `${p[p.length - 1]}.${p[0]}@demo.vn`, name: n, team: ['Backend', 'Frontend', 'QA', 'Mobile'][members.length % 4], role: 'member' });
     });
     const slots = [
-      ['S1', 'MON', '08:00', '09:00'], ['S2', 'MON', '20:00', '21:00'], ['S11', 'TUE', '08:00', '09:00'], ['S3', 'TUE', '20:00', '21:00'], ['S4', 'WED', '08:00', '09:00'],
+      ['S1', 'MON', '08:00', '09:00'], ['S2', 'MON', '20:00', '21:00'], ['S11', 'TUE', '08:00', '09:00'], ['S3', 'TUE', '20:00', '21:00'], ['S4', 'WED', '08:00', '09:00'], ['S12', 'WED', '20:00', '21:00'],
       ['S5', 'THU', '20:00', '21:00'], ['S6', 'FRI', '08:00', '09:00'], ['S7', 'FRI', '20:00', '21:00'], ['S8', 'SAT', '10:00', '11:00'],
       ['S9', 'SAT', '20:00', '21:00'], ['S10', 'SUN', '20:00', '21:00'],
     ].map(([id, day, start, end], i) => ({ slotId: id, label: 'Session ' + (i + 1), day, start, end, type: 'small', capacity: 4 }));
@@ -35,8 +35,8 @@ window.MockApi = (function () {
 
     const db = { members, slots, registrations: [], attendance: [], reviews: [] };
     const thisWeek = mondayOf(vnNow().slice(0, 10));
-    // Số người đăng ký mỗi buổi (11 small-group sessions) để demo đủ các màu xanh / vàng / đỏ
-    const plans = [[4, 3, 1, 2, 1, 2, 0, 3, 1, 4, 2], [3, 4, 2, 1, 2, 0, 4, 2, 1, 3, 2]];
+    // Số người đăng ký mỗi buổi (12 small-group sessions) để demo đủ các màu xanh / vàng / đỏ
+    const plans = [[4, 3, 1, 2, 1, 2, 2, 0, 3, 1, 4, 2], [3, 4, 2, 1, 2, 1, 0, 4, 2, 1, 3, 2]];
     [thisWeek, addDays(thisWeek, 7)].forEach((week, wi) => {
       let mi = wi * 5;
       plans[wi].forEach((n, si) => {
