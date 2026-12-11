@@ -530,13 +530,16 @@
     if (!isAdmin() || past) return '';
     const emails = attendees(s);
     if (!emails.length) return '<div class="admin-row meet-row"><p class="muted small">📅 Nobody has signed up yet – nothing to invite.</p></div>';
+    const sent = (S.data.meetings || []).find(m => m.slotId === s.slotId);
     return `
       <div class="admin-row meet-row">
         <div class="row">
-          <a class="btn primary sm" href="${esc(teamsLink(s, emails))}" target="_blank" rel="noopener">📅 Create Teams meeting</a>
+          ${sent ? `<span class="chip approved" title="Sent ${esc(sent.sentAt)} by ${esc(sent.sentBy)}">✓ Invite sent</span>` : ''}
+          <button class="btn ok sm" data-act="send-meetings" data-slot="${s.slotId}">🤖 ${sent ? 'Send again' : 'Send invite automatically'}</button>
+          <a class="btn sm" href="${esc(teamsLink(s, emails))}" target="_blank" rel="noopener">📅 Open in Teams</a>
           <button class="btn sm" data-act="copy-emails" data-slot="${s.slotId}">📋 Copy emails (${emails.length})</button>
         </div>
-        <p class="muted small">Opens a new Teams meeting with the time, title and these people already filled in: ${emails.map(esc).join('; ')}</p>
+        <p class="muted small"><b>🤖</b> creates the Teams meeting and sends the invite for you · <b>📅</b> only opens a pre-filled form in Teams. Invitees: ${emails.map(esc).join('; ')}</p>
       </div>`;
   }
 
@@ -862,7 +865,7 @@
         ? `${sent ? 'Send the invite for ' + one.label + ' AGAIN? People will get a second meeting.' : 'Create the Teams meeting for ' + one.label + ' and send the invite now?'}`
         : 'Create a Teams meeting for every session this week that has sign-ups and has not been sent yet, and send the invites now?';
       if (!confirm(msg)) return;
-      mutate('sendMeetings', one ? { slotIds: [one.slotId], force: sent } : {});
+      mutate('sendMeetings', one ? { slotIds: [one.slotId], force: sent } : {}).then(r => { if (r && S.modal) { S.modal = null; render(); } });
     },
     'copy-week-emails': async () => {
       const all = [...new Set(S.data.slots.filter(s => !isPast(s) && s.type !== 'all').flatMap(attendees))];
