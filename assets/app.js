@@ -476,6 +476,15 @@
           ${s.moved === 'week' ? `<button class="btn ghost sm" data-act="move-reset" data-slot="${s.slotId}">Back to usual time</button>` : ''}
         </div>
         <p class="muted small">Members keep their sign-ups. Past weeks are not changed.</p>
+      </details>
+      <details class="me-box time-edit">
+        <summary><b>🗑 Remove this session</b> <span class="muted small">(tutor / admin)</span></summary>
+        <p class="small">${s.type === 'all' ? 'The All Members session will not take place.' : (() => { const n = activeRegs(s.slotId).length; return n ? `<b>${n}</b> sign-up(s) this week will be cancelled.` : 'Nobody has signed up this week.'; })()} You can restore it later from the Admin tab.</p>
+        <div class="row">
+          <button class="btn danger sm" data-act="slot-remove" data-slot="${s.slotId}" data-scope="week">Only this week</button>
+          <button class="btn danger ghost sm" data-act="slot-remove" data-slot="${s.slotId}" data-scope="from">This &amp; following weeks</button>
+        </div>
+        <p class="muted small">Past weeks are not changed.</p>
       </details>`;
   }
 
@@ -529,6 +538,19 @@
           <button class="btn xs danger" data-act="reject" data-id="${r.id}">Reject</button></td>
       </tr>`).join('') : `<tr><td colspan="6" class="muted center">${weekStarted() ? '🔒 This week has started – all sign-ups are locked automatically.' : 'Everything is locked 🎉'}</td></tr>`;
 
+    const removed = (d.removedSlots || []).slice().sort((a, b) => (DAYS.indexOf(a.day) - DAYS.indexOf(b.day)) || (toMin(a.start) - toMin(b.start)));
+    const removedSec = `
+    <section class="card">
+      <h3>Removed sessions this week (${removed.length})</h3>
+      <p class="muted small">To remove a session, open it in the calendar and choose <b>🗑 Remove this session</b>. Removed sessions are hidden from members.</p>
+      ${removed.length ? `<ul class="removed">${removed.map(s => `
+        <li><div><b>${esc(s.label)}</b> <small class="muted">${DAY_LONG[s.day]} ${dm(slotDate(s))} · ${s.start}–${s.end} · ${s.off === 'week' ? 'only this week' : 'from an earlier week on'}</small></div>
+          <div class="row">${s.off === 'week'
+            ? `<button class="btn xs ok" data-act="slot-restore" data-slot="${s.slotId}" data-scope="week">Restore</button>`
+            : `<button class="btn xs ok" data-act="slot-restore" data-slot="${s.slotId}" data-scope="week">Restore this week</button>
+               <button class="btn xs" data-act="slot-restore" data-slot="${s.slotId}" data-scope="from">Restore from this week on</button>`}</div></li>`).join('')}</ul>` : '<p class="muted">None – every session takes place this week.</p>'}
+    </section>`;
+
     return `
     <section class="card">
       <div class="sec-head">
@@ -550,6 +572,7 @@
         <div class="chips">${below.length ? below.map(m => `<span class="chip warn">${esc(m.name)} · ${counts[m.email] || 0}</span>`).join('') : '<span class="muted">Everyone has enough 👏</span>'}</div>
       </section>
 
+    ${removedSec}
     ${attendanceSection()}
     ${reviewSection()}`;
   }
@@ -685,6 +708,13 @@
       mutate('moveSlot', { slotId: el.dataset.slot, day, start, end, scope: el.dataset.scope });
     },
     'move-reset': el => mutate('moveSlot', { slotId: el.dataset.slot, reset: true }),
+    'slot-remove': async el => {
+      const s = slotById(el.dataset.slot), from = el.dataset.scope === 'from';
+      if (!s || !confirm(`Remove ${s.label} (${DAY_LONG[s.day]} ${s.start}) ${from ? 'from this week on' : 'for this week only'}? Sign-ups for it will be cancelled.`)) return;
+      const r = await mutate('removeSlot', { slotId: s.slotId, scope: el.dataset.scope });
+      if (r) { S.modal = null; render(); }
+    },
+    'slot-restore': el => mutate('removeSlot', { slotId: el.dataset.slot, scope: el.dataset.scope, restore: true }),
     idea: el => { const t = $('#topic'); if (t) { t.value = el.textContent; t.focus(); } },
     register: el => mutate('register', { slotId: el.dataset.slot, topic: ($('#topic') || {}).value || '' }),
     'save-topic': el => mutate('updateTopic', { id: el.dataset.id, topic: ($('#topic') || {}).value || '' }),

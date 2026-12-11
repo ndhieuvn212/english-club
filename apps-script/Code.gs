@@ -18,7 +18,7 @@ const SHEETS = {
   Members: ['email', 'name', 'team', 'role', 'active'],
   Registrations: ['id', 'weekStart', 'slotId', 'email', 'name', 'topic', 'status', 'createdAt', 'updatedAt', 'approvedBy', 'approvedAt'],
   Attendance: ['weekStart', 'slotId', 'date', 'email', 'name', 'minutes', 'present', 'source', 'updatedAt'],
-  SlotOverrides: ['weekStart', 'slotId', 'scope', 'day', 'start', 'end', 'updatedBy', 'updatedAt'],
+  SlotOverrides: ['weekStart', 'slotId', 'scope', 'day', 'start', 'end', 'updatedBy', 'updatedAt', 'off'],
   MonthlyReview: ['month', 'email', 'name', 'team', 'registered', 'approved', 'attended', 'attendanceRate', 'weeksMetTarget', 'weeks', 'rating', 'comment', 'reviewedBy', 'updatedAt'],
 };
 
@@ -45,7 +45,7 @@ const DEFAULT_SLOTS = [
   ['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE'],
 ];
 
-const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot'];
+const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot'];
 
 /* =============================================================
  * Setup & triggers (chạy tay trong editor)
@@ -140,7 +140,7 @@ const ACTIONS = {
     const res = withLock_(() => {
       const week = validWeek_(p.weekStart);
       const slot = slotAt_(week, p.slotId);
-      if (!slot || !isActive_(slot)) throw new Error('Session not found');
+      if (!slot || !isActive_(slot) || slot.off) throw new Error('Session not found');
       if (slot.type === 'all') throw new Error('Everyone is invited to the All Members session automatically, no sign-up needed');
       assertOpen_(week, slot);
       const regs = activeRegs_(week, slot.slotId);
@@ -236,6 +236,7 @@ const ACTIONS = {
       if (!base || !isActive_(base)) throw new Error('Session not found');
       const id = String(base.slotId);
       const cur = effSlot_(base, week, overrides_());
+      if (cur.off) throw new Error('This session is removed in this week – restore it first');
       if (slotDate_(week, cur.day) + 'T' + cur.start <= nowVN_()) throw new Error('This session has already started – its time can no longer be changed');
       const sameWeekOv = o => String(o.slotId) === id && o.scope === 'week' && o.weekStart === week;
       let scope = p.scope === 'from' ? 'from' : 'week';
@@ -276,6 +277,55 @@ const ACTIONS = {
     return res;
   },
 
+  // Tutor/admin bỏ 1 buổi: scope 'week' = chỉ tuần này, 'from' = tuần này và các tuần sau.
+  // Đăng ký của buổi đó trong các tuần bị bỏ sẽ bị huỷ. restore = mở lại buổi đã bỏ.
+  removeSlot(p, user) {
+    let note = null;
+    const res = withLock_(() => {
+      const week = validWeek_(p.weekStart, true);
+      const base = slotById_(p.slotId);
+      if (!base || !isActive_(base)) throw new Error('Session not found');
+      const id = String(base.slotId);
+      const ovs = overrides_();
+      const cur = effSlot_(base, week, ovs);
+      const scope = p.scope === 'from' ? 'from' : 'week';
+      const sameWeekOv = o => String(o.slotId) === id && o.scope === 'week' && o.weekStart === week;
+      let message, cancelled = [];
+      if (p.restore) {
+        if (!cur.off) throw new Error('This session is not removed');
+        const wk = ovs.filter(sameWeekOv).pop();
+        const from = ovs.filter(o => String(o.slotId) === id && o.scope === 'from' && o.weekStart <= week).sort((x, y) => (x.weekStart < y.weekStart ? 1 : -1))[0];
+        const times = { day: cur.day, start: cur.start, end: cur.end };
+        if (wk && bool_(wk.off)) {
+          deleteRows_('SlotOverrides', sameWeekOv);
+        } else if (scope === 'from' && from && from.weekStart === week) {
+          deleteRows_('SlotOverrides', o => String(o.slotId) === id && o.scope === 'from' && o.weekStart === week);
+        } else {
+          deleteRows_('SlotOverrides', o => scope === 'from' ? String(o.slotId) === id && o.weekStart >= week : sameWeekOv(o));
+          append_('SlotOverrides', Object.assign({ weekStart: week, slotId: id, scope, off: '', updatedBy: lc_(user.email), updatedAt: stamp_() }, times));
+        }
+        message = 'Restored ' + base.label + (scope === 'from' && !(wk && bool_(wk.off)) ? ' from this week on' : ' for this week');
+      } else {
+        if (cur.off) throw new Error('This session is already removed in this week');
+        if (slotDate_(week, cur.day) + 'T' + cur.start <= nowVN_()) throw new Error('This session has already started – it can no longer be removed');
+        deleteRows_('SlotOverrides', o => scope === 'from' ? String(o.slotId) === id && o.weekStart >= week : sameWeekOv(o));
+        append_('SlotOverrides', { weekStart: week, slotId: id, scope, day: cur.day, start: cur.start, end: cur.end, off: 'TRUE', updatedBy: lc_(user.email), updatedAt: stamp_() });
+        rows_('Registrations').filter(r => String(r.slotId) === id && (scope === 'from' ? r.weekStart >= week : r.weekStart === week) && (r.status === 'pending' || r.status === 'approved'))
+          .forEach(r => { update_('Registrations', r, { status: 'cancelled', updatedAt: stamp_() }); cancelled.push(r.name); });
+        message = 'Removed ' + base.label + (scope === 'from' ? ' from this week on' : ' for this week') + (cancelled.length ? ' – cancelled ' + cancelled.length + ' sign-up(s)' : '');
+        note = [
+          ['Session', slotText_(week, cur)],
+          ['Applies to', scope === 'from' ? 'This week and all following weeks' : 'This week only'],
+          ['Changed by', user.name],
+        ];
+        if (base.type !== 'all') note.push(['Cancelled sign-ups', cancelled.length ? cancelled.join(', ') : '–']);
+      }
+      return { week: weekData_(week, user), warnings: [], message };
+    });
+    if (note) notifyTeams_('move', '🗑 Session removed', note);
+    return res;
+  },
+
   monthlyReport(p) {
     return { month: p.month, rows: buildReview_(p.month) };
   },
@@ -297,7 +347,7 @@ function weekData_(weekStart, user) {
   const isAdmin = user.role === 'admin';
   const cfg = cfg_();
   const ovs = overrides_();
-  const slots = rows_('Slots').filter(isActive_).map(b => {
+  const all = rows_('Slots').filter(isActive_).map(b => {
     const s = effSlot_(b, week, ovs);
     const out = {
       slotId: String(s.slotId), label: s.label, day: s.day,
@@ -305,8 +355,11 @@ function weekData_(weekStart, user) {
       capacity: Number(s.capacity) || 4, moved: s.moved || '',
     };
     if (s.usual) out.usual = s.usual;
+    if (s.off) out.off = s.moved;
     return out;
   });
+  const slots = all.filter(s => !s.off);
+  const removedSlots = isAdmin ? all.filter(s => s.off) : [];
   const regs = rows_('Registrations')
     .filter(r => r.weekStart === week && r.status !== 'cancelled')
     .map(r => ({ id: r.id, slotId: String(r.slotId), email: lc_(r.email), name: r.name, topic: r.topic, status: r.status, createdAt: r.createdAt }));
@@ -325,7 +378,7 @@ function weekData_(weekStart, user) {
     },
     memberCount: members.length,
     members: isAdmin ? members.map(m => ({ email: lc_(m.email), name: m.name, team: m.team })) : [],
-    slots, registrations: regs, attendance,
+    slots, removedSlots, registrations: regs, attendance,
   };
 }
 
@@ -443,8 +496,9 @@ function countAllSessions_(month, slots, ovs) {
   const all = Object.keys(slots).map(k => slots[k]).filter(s => s.type === 'all' && isActive_(s));
   let n = 0;
   mondaysInMonth_(month, true).forEach(w => all.forEach(b => {
-    const d = slotDate_(w, effSlot_(b, w, ovs).day);
-    if (d.slice(0, 7) === month && d <= todayVN_()) n++;
+    const e = effSlot_(b, w, ovs);
+    const d = slotDate_(w, e.day);
+    if (!e.off && d.slice(0, 7) === month && d <= todayVN_()) n++;
   }));
   return n;
 }
@@ -665,7 +719,7 @@ function effSlot_(b, week, ovs) {
   const mine = ovs.filter(o => String(o.slotId) === id && o.weekStart && o.weekStart <= week);
   const from = mine.filter(o => o.scope === 'from').sort((x, y) => (x.weekStart < y.weekStart ? 1 : -1))[0];
   const wk = mine.filter(o => o.scope === 'week' && o.weekStart === week).pop();
-  const apply = o => { out.day = String(o.day).toUpperCase(); out.start = hhmm_(o.start); out.end = hhmm_(o.end); };
+  const apply = o => { out.day = String(o.day).toUpperCase(); out.start = hhmm_(o.start); out.end = hhmm_(o.end); out.off = bool_(o.off); };
   if (from) { apply(from); out.moved = 'from'; }
   if (wk) {
     out.usual = { day: out.day, start: out.start, end: out.end };

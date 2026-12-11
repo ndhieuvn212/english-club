@@ -68,7 +68,7 @@ window.MockApi = (function () {
     const mine = db.overrides.filter(o => o.slotId === b.slotId && o.weekStart <= week);
     const from = mine.filter(o => o.scope === 'from').sort((x, y) => (x.weekStart < y.weekStart ? 1 : -1))[0];
     const wk = mine.filter(o => o.scope === 'week' && o.weekStart === week).pop();
-    const apply = o => { out.day = o.day; out.start = o.start; out.end = o.end; };
+    const apply = o => { out.day = o.day; out.start = o.start; out.end = o.end; out.off = !!o.off; };
     if (from) { apply(from); out.moved = 'from'; }
     if (wk) { out.usual = { day: out.day, start: out.start, end: out.end }; apply(wk); out.moved = 'week'; }
     return out;
@@ -86,7 +86,8 @@ window.MockApi = (function () {
       config: { MIN_PER_WEEK, REG_OPEN_WEEKS_AHEAD: AHEAD, AUTO_APPROVE: false },
       memberCount: db.members.length,
       members: admin ? db.members.map(m => ({ email: m.email, name: m.name, team: m.team })) : [],
-      slots: db.slots.map(s => effSlot(db, s, week)),
+      slots: db.slots.map(s => effSlot(db, s, week)).filter(s => !s.off),
+      removedSlots: admin ? db.slots.map(s => effSlot(db, s, week)).filter(s => s.off).map(s => Object.assign(s, { off: s.moved })) : [],
       registrations: regs,
       attendance: db.attendance.filter(a => a.weekStart === week).map(a => Object.assign({}, a)),
     };
@@ -120,7 +121,7 @@ window.MockApi = (function () {
     const today = vnNow().slice(0, 10);
     let allCount = 0;
     for (let w = mondayOf(month + '-01'), i = 0; i < 6; i++, w = addDays(w, 7)) {
-      db.slots.filter(s => s.type === 'all').forEach(b => { const d = slotDate(w, effSlot(db, b, w).day); if (d.slice(0, 7) === month && d <= today) allCount++; });
+      db.slots.filter(s => s.type === 'all').forEach(b => { const e = effSlot(db, b, w), d = slotDate(w, e.day); if (!e.off && d.slice(0, 7) === month && d <= today) allCount++; });
     }
     const saved = Object.fromEntries(db.reviews.filter(r => r.month === month).map(r => [r.email, r]));
     return db.members.map(m => {
@@ -194,6 +195,7 @@ window.MockApi = (function () {
       const base = db.slots.find(s => s.slotId === p.slotId);
       if (!base) throw new Error('Session not found');
       const cur = effSlot(db, base, w);
+      if (cur.off) throw new Error('This session is removed in this week – restore it first');
       if (slotDate(w, cur.day) + 'T' + cur.start <= vnNow()) throw new Error('This session has already started – its time can no longer be changed');
       const sameWeek = o => o.slotId === base.slotId && o.scope === 'week' && o.weekStart === w;
       if (p.reset) {
@@ -213,6 +215,36 @@ window.MockApi = (function () {
       }
       const next = effSlot(db, base, w);
       return { week: weekData(db, w, u), warnings: [], message: 'Moved ' + base.label + ' to ' + next.day + ' ' + next.start + '–' + next.end };
+    },
+    removeSlot(db, p, u) {
+      const w = mondayOf(p.weekStart);
+      const base = db.slots.find(s => s.slotId === p.slotId);
+      if (!base) throw new Error('Session not found');
+      const cur = effSlot(db, base, w), id = base.slotId, scope = p.scope === 'from' ? 'from' : 'week';
+      const sameWeek = o => o.slotId === id && o.scope === 'week' && o.weekStart === w;
+      const times = { day: cur.day, start: cur.start, end: cur.end };
+      let message;
+      if (p.restore) {
+        if (!cur.off) throw new Error('This session is not removed');
+        const wk = db.overrides.filter(sameWeek).pop();
+        const from = db.overrides.filter(o => o.slotId === id && o.scope === 'from' && o.weekStart <= w).sort((x, y) => (x.weekStart < y.weekStart ? 1 : -1))[0];
+        if (wk && wk.off) db.overrides = db.overrides.filter(o => !sameWeek(o));
+        else if (scope === 'from' && from && from.weekStart === w) db.overrides = db.overrides.filter(o => !(o.slotId === id && o.scope === 'from' && o.weekStart === w));
+        else {
+          db.overrides = db.overrides.filter(o => !(scope === 'from' ? o.slotId === id && o.weekStart >= w : sameWeek(o)));
+          db.overrides.push(Object.assign({ weekStart: w, slotId: id, scope, off: false, updatedBy: u.email }, times));
+        }
+        message = 'Restored ' + base.label + (scope === 'from' && !(wk && wk.off) ? ' from this week on' : ' for this week');
+      } else {
+        if (cur.off) throw new Error('This session is already removed in this week');
+        if (slotDate(w, cur.day) + 'T' + cur.start <= vnNow()) throw new Error('This session has already started – it can no longer be removed');
+        db.overrides = db.overrides.filter(o => !(scope === 'from' ? o.slotId === id && o.weekStart >= w : sameWeek(o)));
+        db.overrides.push(Object.assign({ weekStart: w, slotId: id, scope, off: true, updatedBy: u.email }, times));
+        let n = 0;
+        db.registrations.forEach(r => { if (r.slotId === id && (scope === 'from' ? r.weekStart >= w : r.weekStart === w) && (r.status === 'pending' || r.status === 'approved')) { r.status = 'cancelled'; n++; } });
+        message = 'Removed ' + base.label + (scope === 'from' ? ' from this week on' : ' for this week') + (n ? ' – cancelled ' + n + ' sign-up(s)' : '');
+      }
+      return { week: weekData(db, w, u), warnings: [], message };
     },
     monthlyReport: (db, p) => ({ month: p.month, rows: review(db, p.month) }),
     saveReview(db, p, u) {
@@ -234,7 +266,7 @@ window.MockApi = (function () {
     return { week: weekData(db, p.weekStart, u), warnings: [], message: (status === 'approved' ? 'Approved ' : 'Rejected ') + ids.length + ' sign-up(s)' };
   }
 
-  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot'];
+  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot'];
 
   async function call(action, payload, token) {
     await new Promise(r => setTimeout(r, 150));

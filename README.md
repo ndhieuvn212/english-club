@@ -137,3 +137,7 @@ Muốn khoá ngay khi đăng ký: đặt `AUTO_APPROVE = true` trong sheet `Conf
 
 - Đăng nhập bằng tên (mật khẩu = tên, không phân biệt hoa/thường, có dấu/không dấu); token ký HMAC, hạn 30 ngày. Ai biết tên người khác cũng đăng nhập thay được – chấp nhận cho nhóm nội bộ; sau này có thể đổi sang đăng nhập Microsoft.
 - Chỉ `role = admin` hoặc `tutor` mới gọi được các thao tác duyệt / điểm danh / đánh giá. `tutor` có quyền admin nhưng không tính là thành viên (không vào sĩ số, danh sách, đánh giá tháng).
+
+### Bỏ bớt buổi (tutor / admin)
+
+Mở 1 buổi trên lịch → **🗑 Remove this session** → chọn **Only this week** hoặc **This & following weeks**. Các đăng ký của buổi đó trong những tuần bị bỏ sẽ tự huỷ; các tuần đã qua không đổi. Buổi đã bỏ hiện ở tab **Admin → Removed sessions this week**, bấm **Restore** để mở lại. Dữ liệu lưu ở sheet `SlotOverrides` (cột `off = TRUE`).
