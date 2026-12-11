@@ -20,6 +20,7 @@ const SHEETS = {
   Attendance: ['weekStart', 'slotId', 'date', 'email', 'name', 'minutes', 'present', 'source', 'updatedAt'],
   SlotOverrides: ['weekStart', 'slotId', 'scope', 'day', 'start', 'end', 'updatedBy', 'updatedAt', 'off'],
   Meetings: ['weekStart', 'slotId', 'subject', 'start', 'end', 'attendees', 'sentAt', 'sentBy', 'status', 'note'],
+  MeetingLinks: ['weekStart', 'slotId', 'joinUrl', 'subject', 'createdAt'],
   MonthlyReview: ['month', 'email', 'name', 'team', 'registered', 'approved', 'attended', 'attendanceRate', 'weeksMetTarget', 'weeks', 'rating', 'comment', 'reviewedBy', 'updatedAt'],
 };
 
@@ -462,6 +463,7 @@ function sendMeetings_(week, slotIds, force, user) {
   }
   const utc = lc_(cfg.MEETING_TIMES) === 'utc';
   ensureHeaders_('Meetings');
+  sheet_('MeetingLinks'); // flow ghi link Join vào đây (Google Sheets → Insert row)
   const d = weekData_(week, Object.assign({}, user, { role: 'admin' }));
   const name = String(cfg.CLUB_NAME || 'English Club');
   const sent = {};
@@ -490,6 +492,7 @@ function sendMeetings_(week, slotIds, force, user) {
     if (!attendees.length) { empty++; return; }
     const topics = regs.map(r => '<li>' + esc_(r.name) + (r.topic ? ': ' + esc_(r.topic) : '') + '</li>').join('');
     const body = {
+      weekStart: week, slotId: s.slotId,
       subject: name + ' – ' + s.label + ' (' + DAYS_LONG_[s.day] + ' ' + date.slice(8, 10) + '/' + date.slice(5, 7) + ')',
       start: stamp(date, s.start), end: stamp(date, s.end), attendees: attendees.join(';'),
       content: '<p><b>' + esc_(name + ' – ' + s.label) + '</b><br>' + DAYS_LONG_[s.day] + ' ' + date + ' · ' + s.start + '–' + s.end + ' (GMT+7)</p>' + (topics ? '<p>Topics:</p><ul>' + topics + '</ul>' : '<p>All members are invited.</p>'),
@@ -515,6 +518,18 @@ function sendMeetings_(week, slotIds, force, user) {
   if (empty) parts.push(empty + ' with nobody signed up');
   if (fails.length) parts.push('failed: ' + fails.join(', '));
   return { message: parts.join(' · ') };
+}
+
+/** Link Join Teams mới nhất của từng buổi trong tuần (flow ghi vào sheet MeetingLinks). */
+function meetingLinks_(week) {
+  const sh = SpreadsheetApp.getActive().getSheetByName('MeetingLinks');
+  if (!sh) return {};
+  const out = {};
+  rows_('MeetingLinks').forEach(r => {
+    const url = String(r.joinUrl || '').trim();
+    if (String(r.weekStart).slice(0, 10) === week && r.slotId && /^https:\/\/teams\.(microsoft|live)\.com\//.test(url)) out[String(r.slotId).trim()] = url;
+  });
+  return out;
 }
 
 /** Buổi nào đang ở trạng thái "đã gửi" (lần gửi thành công gần nhất, chưa bị reset). */
@@ -664,6 +679,7 @@ function weekData_(weekStart, user) {
     memberCount: members.length,
     members: isAdmin ? members.map(m => ({ email: lc_(m.email), name: m.name, team: m.team, invite: inviteEmail_(m, cfg) })) : [],
     slots, removedSlots, registrations: regs, attendance,
+    meetingLinks: meetingLinks_(week),
     meetings: isAdmin ? rows_('Meetings').filter(m => m.weekStart === week).map(m => ({ slotId: String(m.slotId), subject: m.subject, sentAt: m.sentAt, sentBy: m.sentBy, start: m.start, end: m.end, attendees: String(m.attendees || ''), status: lc_(m.status || 'sent'), note: m.note })) : [],
   };
 }

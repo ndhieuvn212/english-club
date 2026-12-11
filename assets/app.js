@@ -372,7 +372,7 @@
     const rz = drag ? '<span class="rz" aria-hidden="true"></span>' : '';
     if (s.type === 'all') {
       return `<button class="slot all ${past ? 'past' : ''} ${drag}" style="${style}" data-act="open" data-slot="${s.slotId}">
-        <span class="s-title">${esc(s.label)}${movedBadge(s)}</span><span class="s-time">${s.start}–${s.end}</span>
+        <span class="s-title">${esc(s.label)}${movedBadge(s)}${joinUrl(s.slotId) ? ' <span title="Teams meeting ready">🎥</span>' : ''}</span><span class="s-time">${s.start}–${s.end}</span>
         <span class="s-count">Everyone · ${S.data.memberCount}</span>${rz}</button>`;
     }
     const n = activeRegs(s.slotId).length, cap = s.capacity;
@@ -381,7 +381,7 @@
     const dots = cap <= 8 ? Array.from({ length: cap }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('') : '';
     return `<button class="slot ${lv} ${mine ? 'mine' : ''} ${past ? 'past' : ''} ${drag}" style="${style}" data-act="open" data-slot="${s.slotId}"
         title="${esc(s.label)} · ${n}/${cap} registered">
-      <span class="s-title">${esc(s.label)}${movedBadge(s)}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : '✓'}</span>` : ''}</span>
+      <span class="s-title">${esc(s.label)}${movedBadge(s)}${joinUrl(s.slotId) ? ' <span title="Teams meeting ready">🎥</span>' : ''}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : '✓'}</span>` : ''}</span>
       <span class="s-time">${s.start}–${s.end}</span>
       <span class="s-count"><span class="dots">${dots}</span>${n}/${cap}${n >= cap ? ' · Full' : ''}</span>${rz}
     </button>`;
@@ -405,7 +405,7 @@
     if (s.type === 'all') {
       return wrapModal(`${head}
         <p>A shared session for all ${S.data.memberCount} members – no sign-up needed, everyone joins.</p>
-        ${meetingTools(s, past)}
+        ${joinBox(s)}${meetingTools(s, past)}
         ${timeEditor(s, past)}`);
     }
     const regs = S.data.registrations.filter(r => r.slotId === s.slotId);
@@ -459,7 +459,7 @@
       <h4>Members & topics</h4>
       <ul class="people">${people}</ul>
       ${isAdmin() && !weekStarted() && regs.some(r => r.status === 'pending') ? `<div class="admin-row"><button class="btn ok" data-act="approve-slot" data-slot="${s.slotId}">Approve &amp; lock all</button></div>` : ''}
-      ${meetingTools(s, past)}
+      ${joinBox(s)}${meetingTools(s, past)}
       ${me}
       ${timeEditor(s, past)}`);
   }
@@ -503,7 +503,8 @@
     const toSend = upcoming.filter(s => !sentBy[s.slotId]);
     const rows = list.map(s => {
       const past = isPast(s), emails = attendees(s), sent = sentBy[s.slotId];
-      const status = sent ? `<span class="chip approved" title="Sent ${esc(sent.sentAt)} by ${esc(sent.sentBy)} to: ${esc(inviteeNames(sent.attendees).join(', '))}">✓ Invite sent ${esc(String(sent.sentAt).slice(8, 10) + '/' + String(sent.sentAt).slice(5, 7) + ' ' + String(sent.sentAt).slice(11, 16))}</span>${sent.start && sent.start !== s.start ? ' <span class="chip warn">time changed</span>' : ''}` : '';
+      const jl = joinUrl(s.slotId);
+      const status = (jl ? `<a class="btn xs primary" href="${esc(jl)}" target="_blank" rel="noopener">🎥 Join</a> ` : '') + (sent ? `<span class="chip approved" title="Sent ${esc(sent.sentAt)} by ${esc(sent.sentBy)} to: ${esc(inviteeNames(sent.attendees).join(', '))}">✓ Invite sent ${esc(String(sent.sentAt).slice(8, 10) + '/' + String(sent.sentAt).slice(5, 7) + ' ' + String(sent.sentAt).slice(11, 16))}</span>${sent.start && sent.start !== s.start ? ' <span class="chip warn">time changed</span>' : ''}` : '');
       const who = s.type === 'all' ? `All members (${emails.length})` : activeRegs(s.slotId).map(r => esc(r.name)).join(', ');
       return `
         <tr class="${past ? 'muted' : ''}">
@@ -535,6 +536,15 @@
         <tbody>${rows}</tbody></table></div>
       ${sendHistory()}
     </section>`;
+  }
+
+  /* Teams join link (written back by the Power Automate flow) */
+  const joinUrl = slotId => ((S.data && S.data.meetingLinks) || {})[slotId] || '';
+  function joinBox(s) {
+    const url = joinUrl(s.slotId);
+    if (!url) return '';
+    return `<div class="join-row"><a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener">🎥 Join Teams meeting</a>
+      <button class="btn sm" data-act="copy-join" data-slot="${s.slotId}">🔗 Copy link</button></div>`;
   }
 
   /* Tutor/admin: invite the people who signed up to a Teams meeting */
@@ -900,6 +910,10 @@
         : 'Create a Teams meeting for every session this week that has sign-ups and has not been sent yet, and send the invites now?';
       if (!confirm(msg)) return;
       mutate('sendMeetings', one ? { slotIds: [one.slotId], force: sent } : {}).then(r => { if (r && S.modal) { S.modal = null; render(); } });
+    },
+    'copy-join': async el => {
+      const url = joinUrl(el.dataset.slot);
+      if (await copyText(url)) toast('Join link copied', 'ok'); else window.prompt('Copy the join link:', url);
     },
     'reset-meetings': el => {
       const one = el.dataset.slot ? slotById(el.dataset.slot) : null;

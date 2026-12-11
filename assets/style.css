@@ -379,3 +379,4 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .send-hist { margin-top: 12px; }
 .send-hist summary { cursor: pointer; font-weight: 600; }
 .send-hist table { margin-top: 8px; font-size: 13px; }
+.join-row { display: flex; gap: 8px; align-items: center; margin: 12px 0; }
