@@ -280,7 +280,8 @@ window.MockApi = (function () {
       weekData(db, w, u).slots.forEach(s => {
         if (p.slotIds && !p.slotIds.includes(s.slotId)) return;
         if (slotDate(w, s.day) + 'T' + s.start <= vnNow()) return;
-        const before = db.meetings.some(m => m.weekStart === w && m.slotId === s.slotId && m.status !== 'failed');
+        let before = false;
+        db.meetings.filter(m => m.weekStart === w && m.slotId === s.slotId).forEach(m => { before = m.status === 'reset' ? false : m.status === 'failed' ? before : true; });
         if (before && !p.force) return;
         const regs = active(db, w, s.slotId);
         if (s.type !== 'all' && !regs.length) return;
@@ -288,6 +289,15 @@ window.MockApi = (function () {
         db.meetings.push({ weekStart: w, slotId: s.slotId, start: s.start, end: s.end, attendees: emails.join(';'), sentAt: vnNow().replace('T', ' ').slice(0, 16), sentBy: u.name, status: before ? 'resent' : 'sent', note: '' }); n++;
       });
       return { week: weekData(db, w, u), warnings: [], message: 'Demo: would send ' + n + ' meeting invite(s) to Teams' };
+    },
+    resetMeetings(db, p, u) {
+      const w = mondayOf(p.weekStart);
+      db.meetings = db.meetings || [];
+      const state = {};
+      db.meetings.filter(m => m.weekStart === w).forEach(m => { if (m.status === 'reset') delete state[m.slotId]; else if (m.status !== 'failed') state[m.slotId] = m; });
+      const ids = Object.keys(state).filter(id => !p.slotIds || p.slotIds.includes(id));
+      ids.forEach(id => db.meetings.push({ weekStart: w, slotId: id, start: state[id].start, end: state[id].end, attendees: '', sentAt: vnNow().replace('T', ' ').slice(0, 16), sentBy: u.name, status: 'reset', note: 'Marked as not sent' }));
+      return { week: weekData(db, w, u), warnings: [], message: ids.length + ' session(s) marked as not sent – you can send them again' };
     },
     testTeams: () => ({ message: 'Demo: would send a test message to Teams' }),
     weekReport: (db, p, u) => weekReport(db, mondayOf(p.weekStart), u),
@@ -316,7 +326,7 @@ window.MockApi = (function () {
     return { week: weekData(db, p.weekStart, u), warnings: [], message: (status === 'approved' ? 'Approved ' : 'Rejected ') + ids.length + ' sign-up(s)' };
   }
 
-  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings'];
+  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings'];
 
   async function call(action, payload, token) {
     await new Promise(r => setTimeout(r, 150));

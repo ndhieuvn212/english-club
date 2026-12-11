@@ -50,7 +50,7 @@ const DEFAULT_SLOTS = [
   ['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE'],
 ];
 
-const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings'];
+const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings'];
 
 /* =============================================================
  * Setup & triggers (chạy tay trong editor)
@@ -393,6 +393,19 @@ const ACTIONS = {
     return Object.assign(sendMeetings_(week, p.slotIds || null, !!p.force, user), { week: weekData_(week, user) });
   },
 
+  // Đánh dấu buổi là "chưa gửi" để gửi lại được (thêm 1 dòng 'reset' vào lịch sử, không xoá gì). Không có slotIds = cả tuần.
+  resetMeetings(p, user) {
+    const week = validWeek_(p.weekStart, true);
+    const sent = {};
+    sentMap_(week, sent);
+    const ids = Object.keys(sent).filter(id => !p.slotIds || p.slotIds.indexOf(id) >= 0);
+    withLock_(() => {
+      ensureHeaders_('Meetings');
+      ids.forEach(id => append_('Meetings', { weekStart: week, slotId: id, subject: sent[id].subject, start: sent[id].start, end: sent[id].end, attendees: '', sentAt: "'" + stamp_().slice(0, 16), sentBy: user.name, status: 'reset', note: 'Marked as not sent' }));
+    });
+    return { week: weekData_(week, user), message: ids.length ? ids.length + ' session(s) marked as not sent – you can send them again' : 'Nothing to reset' };
+  },
+
   // Nút "🔔 Test Teams": gửi 1 tin ngắn để kiểm tra kết nối.
   testTeams(p, user) {
     postTeamsCard_({
@@ -440,7 +453,7 @@ function sendMeetings_(week, slotIds, force, user) {
   const d = weekData_(week, Object.assign({}, user, { role: 'admin' }));
   const name = String(cfg.CLUB_NAME || 'English Club');
   const sent = {};
-  rows_('Meetings').filter(m => m.weekStart === week && lc_(m.status) !== 'failed').forEach(m => { sent[String(m.slotId)] = m; });
+  sentMap_(week, sent);
   const memberBy = {};
   rows_('Members').forEach(m => { memberBy[lc_(m.email)] = m; });
   const invite = email => (memberBy[email] ? inviteEmail_(memberBy[email], cfg) : email);
@@ -490,6 +503,16 @@ function sendMeetings_(week, slotIds, force, user) {
   if (empty) parts.push(empty + ' with nobody signed up');
   if (fails.length) parts.push('failed: ' + fails.join(', '));
   return { message: parts.join(' · ') };
+}
+
+/** Buổi nào đang ở trạng thái "đã gửi" (lần gửi thành công gần nhất, chưa bị reset). */
+function sentMap_(week, out) {
+  rows_('Meetings').filter(m => m.weekStart === week).forEach(m => {
+    const st = lc_(m.status || 'sent'), id = String(m.slotId);
+    if (st === 'reset') delete out[id];
+    else if (st !== 'failed') out[id] = m;
+  });
+  return out;
 }
 
 const DAYS_LONG_ = { MON: 'Monday', TUE: 'Tuesday', WED: 'Wednesday', THU: 'Thursday', FRI: 'Friday', SAT: 'Saturday', SUN: 'Sunday' };

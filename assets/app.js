@@ -466,7 +466,9 @@
 
   /* Latest successful invite send per session (history keeps every send) */
   function lastSent(slotId) {
-    return (S.data.meetings || []).filter(m => m.slotId === slotId && m.status !== 'failed').slice(-1)[0];
+    let last;
+    (S.data.meetings || []).filter(m => m.slotId === slotId).forEach(m => { if (m.status === 'reset') last = undefined; else if (m.status !== 'failed') last = m; });
+    return last;
   }
   function inviteeNames(list) {
     const by = {};
@@ -477,7 +479,7 @@
     const list = (S.data.meetings || []).filter(m => !slotId || m.slotId === slotId).slice().reverse();
     if (!list.length) return '';
     const label = id => (slotById(id) || {}).label || id;
-    const st = m => m.status === 'failed' ? '<span class="chip rejected">✗ Failed</span>' : m.status === 'resent' ? '<span class="chip pending">↻ Sent again</span>' : '<span class="chip approved">✓ Sent</span>';
+    const st = m => m.status === 'reset' ? '<span class="chip">↺ Reset</span>' : m.status === 'failed' ? '<span class="chip rejected">✗ Failed</span>' : m.status === 'resent' ? '<span class="chip pending">↻ Sent again</span>' : '<span class="chip approved">✓ Sent</span>';
     return `
       <details class="send-hist">
         <summary>📜 Send history (${list.length})</summary>
@@ -485,8 +487,8 @@
         <div class="table-wrap"><table>
           <thead><tr><th>When</th>${slotId ? '' : '<th>Session</th>'}<th>By</th><th>Result</th><th>Sent to</th></tr></thead>
           <tbody>${list.map(m => {
-            const names = inviteeNames(m.attendees);
-            return `<tr><td class="nowrap">${esc(m.sentAt)}</td>${slotId ? '' : `<td class="nowrap">${esc(label(m.slotId))}<br><small class="muted">${esc(m.start)}–${esc(m.end)}</small></td>`}<td>${esc(m.sentBy)}</td><td>${st(m)}${m.note ? `<br><small class="muted">${esc(m.note)}</small>` : ''}</td><td><b>${names.length}</b>: ${names.map(esc).join(', ')}</td></tr>`;
+            const names = m.status === 'reset' ? [] : inviteeNames(m.attendees);
+            return `<tr><td class="nowrap">${esc(m.sentAt)}</td>${slotId ? '' : `<td class="nowrap">${esc(label(m.slotId))}<br><small class="muted">${esc(m.start)}–${esc(m.end)}</small></td>`}<td>${esc(m.sentBy)}</td><td>${st(m)}${m.note ? `<br><small class="muted">${esc(m.note)}</small>` : ''}</td><td>${m.status === 'reset' ? '<span class="muted">Marked as not sent</span>' : `<b>${names.length}</b>: ${names.map(esc).join(', ')}`}</td></tr>`;
           }).join('')}</tbody></table></div>
       </details>`;
   }
@@ -510,6 +512,7 @@
           <td>${who || '<span class="muted">Nobody yet</span>'}</td>
           <td class="nowrap">${status} ${past ? '<span class="muted small">Already took place</span>' : emails.length ? `
             <button class="btn xs ok" data-act="send-meetings" data-slot="${s.slotId}">🤖 ${sent ? 'Send again' : 'Send invite'}</button>
+            ${sent ? `<button class="btn xs" data-act="reset-meetings" data-slot="${s.slotId}" title="Mark as not sent (history is kept)">↺ Reset</button>` : ''}
             <a class="btn xs primary" href="${esc(teamsLink(s, emails))}" target="_blank" rel="noopener">📅 Open in Teams</a>
             <button class="btn xs" data-act="copy-emails" data-slot="${s.slotId}">📋 Emails</button>` : '<span class="muted small">Nothing to invite</span>'}</td>
         </tr>`;
@@ -524,6 +527,7 @@
           <button class="btn" data-act="copy-week-emails" ${upcoming.length ? '' : 'disabled'}>📋 All emails this week</button>
           <button class="btn" data-act="open-week-meetings" ${upcoming.length ? '' : 'disabled'}>📅 Open all ${upcoming.length} in Teams</button>
           <button class="btn ok" data-act="send-meetings" ${toSend.length ? '' : 'disabled'}>🤖 Send ${toSend.length} invite(s)</button>
+          ${Object.keys(sentBy).length ? `<button class="btn ghost" data-act="reset-meetings" title="Mark every session of this week as not sent (history is kept)">↺ Reset week</button>` : ''}
         </div>
       </div>
       <div class="table-wrap"><table class="meet-tbl">
@@ -562,7 +566,7 @@
     return `
       <div class="admin-row meet-row">
         <div class="row">
-          ${sent ? `<span class="chip approved" title="Sent ${esc(sent.sentAt)} by ${esc(sent.sentBy)}">✓ Invite sent</span>` : ''}
+          ${sent ? `<span class="chip approved" title="Sent ${esc(sent.sentAt)} by ${esc(sent.sentBy)}">✓ Invite sent</span><button class="btn sm" data-act="reset-meetings" data-slot="${s.slotId}" title="Mark as not sent (history is kept)">↺ Reset</button>` : ''}
           <button class="btn ok sm" data-act="send-meetings" data-slot="${s.slotId}">🤖 ${sent ? 'Send again' : 'Send invite automatically'}</button>
           <a class="btn sm" href="${esc(teamsLink(s, emails))}" target="_blank" rel="noopener">📅 Open in Teams</a>
           <button class="btn sm" data-act="copy-emails" data-slot="${s.slotId}">📋 Copy emails (${emails.length})</button>
@@ -896,6 +900,11 @@
         : 'Create a Teams meeting for every session this week that has sign-ups and has not been sent yet, and send the invites now?';
       if (!confirm(msg)) return;
       mutate('sendMeetings', one ? { slotIds: [one.slotId], force: sent } : {}).then(r => { if (r && S.modal) { S.modal = null; render(); } });
+    },
+    'reset-meetings': el => {
+      const one = el.dataset.slot ? slotById(el.dataset.slot) : null;
+      if (!confirm(one ? `Mark ${one.label} as not sent, so it can be sent again? (Nothing is sent or cancelled in Teams; the history is kept.)` : 'Mark every session of this week as not sent, so they can be sent again? (Nothing is sent or cancelled in Teams; the history is kept.)')) return;
+      mutate('resetMeetings', one ? { slotIds: [one.slotId] } : {});
     },
     'copy-week-emails': async () => {
       const all = [...new Set(S.data.slots.filter(s => !isPast(s) && s.type !== 'all').flatMap(attendees))];
