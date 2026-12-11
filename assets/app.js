@@ -464,17 +464,43 @@
       ${timeEditor(s, past)}`);
   }
 
+  /* Latest successful invite send per session (history keeps every send) */
+  function lastSent(slotId) {
+    return (S.data.meetings || []).filter(m => m.slotId === slotId && m.status !== 'failed').slice(-1)[0];
+  }
+  function inviteeNames(list) {
+    const by = {};
+    (S.data.members || []).forEach(m => { [m.invite, m.email].filter(Boolean).forEach(e => { by[String(e).toLowerCase()] = m.name; }); });
+    return String(list || '').split(/[;,]/).map(e => e.trim()).filter(Boolean).map(e => by[e.toLowerCase()] || e);
+  }
+  function sendHistory(slotId) {
+    const list = (S.data.meetings || []).filter(m => !slotId || m.slotId === slotId).slice().reverse();
+    if (!list.length) return '';
+    const label = id => (slotById(id) || {}).label || id;
+    const st = m => m.status === 'failed' ? '<span class="chip rejected">✗ Failed</span>' : m.status === 'resent' ? '<span class="chip pending">↻ Sent again</span>' : '<span class="chip approved">✓ Sent</span>';
+    return `
+      <details class="send-hist">
+        <summary>📜 Send history (${list.length})</summary>
+        <div class="table-wrap"><table>
+          <thead><tr><th>When</th>${slotId ? '' : '<th>Session</th>'}<th>By</th><th>Result</th><th>Sent to</th></tr></thead>
+          <tbody>${list.map(m => {
+            const names = inviteeNames(m.attendees);
+            return `<tr><td class="nowrap">${esc(m.sentAt)}</td>${slotId ? '' : `<td class="nowrap">${esc(label(m.slotId))}<br><small class="muted">${esc(m.start)}–${esc(m.end)}</small></td>`}<td>${esc(m.sentBy)}</td><td>${st(m)}${m.note ? `<br><small class="muted">${esc(m.note)}</small>` : ''}</td><td><b>${names.length}</b>: ${names.map(esc).join(', ')}</td></tr>`;
+          }).join('')}</tbody></table></div>
+      </details>`;
+  }
+
   /* Admin tab: Teams meetings for every session of the week shown */
   function meetingsSection() {
     const d = S.data;
     const list = d.slots.slice().sort((a, b) => (DAYS.indexOf(a.day) - DAYS.indexOf(b.day)) || (toMin(a.start) - toMin(b.start)));
     const upcoming = list.filter(s => !isPast(s) && attendees(s).length);
     const sentBy = {};
-    (d.meetings || []).forEach(m => { sentBy[m.slotId] = m; });
+    list.forEach(s => { const m = lastSent(s.slotId); if (m) sentBy[s.slotId] = m; });
     const toSend = upcoming.filter(s => !sentBy[s.slotId]);
     const rows = list.map(s => {
       const past = isPast(s), emails = attendees(s), sent = sentBy[s.slotId];
-      const status = sent ? `<span class="chip approved" title="Sent ${esc(sent.sentAt)} by ${esc(sent.sentBy)}">✓ Invite sent</span>${sent.start && sent.start !== s.start ? ' <span class="chip warn">time changed</span>' : ''}` : '';
+      const status = sent ? `<span class="chip approved" title="Sent ${esc(sent.sentAt)} by ${esc(sent.sentBy)} to: ${esc(inviteeNames(sent.attendees).join(', '))}">✓ Invite sent ${esc(String(sent.sentAt).slice(8, 10) + '/' + String(sent.sentAt).slice(5, 7) + ' ' + String(sent.sentAt).slice(11, 16))}</span>${sent.start && sent.start !== s.start ? ' <span class="chip warn">time changed</span>' : ''}` : '';
       const who = s.type === 'all' ? `All members (${emails.length})` : activeRegs(s.slotId).map(r => esc(r.name)).join(', ');
       return `
         <tr class="${past ? 'muted' : ''}">
@@ -502,6 +528,7 @@
       <div class="table-wrap"><table class="meet-tbl">
         <thead><tr><th>Session</th><th>Size</th><th>Who</th><th></th></tr></thead>
         <tbody>${rows}</tbody></table></div>
+      ${sendHistory()}
     </section>`;
   }
 
@@ -530,7 +557,7 @@
     if (!isAdmin() || past) return '';
     const emails = attendees(s);
     if (!emails.length) return '<div class="admin-row meet-row"><p class="muted small">📅 Nobody has signed up yet – nothing to invite.</p></div>';
-    const sent = (S.data.meetings || []).find(m => m.slotId === s.slotId);
+    const sent = lastSent(s.slotId);
     return `
       <div class="admin-row meet-row">
         <div class="row">
@@ -540,6 +567,8 @@
           <button class="btn sm" data-act="copy-emails" data-slot="${s.slotId}">📋 Copy emails (${emails.length})</button>
         </div>
         <p class="muted small"><b>🤖</b> creates the Teams meeting and sends the invite for you · <b>📅</b> only opens a pre-filled form in Teams. Invitees: ${emails.map(esc).join('; ')}</p>
+        ${sent ? `<p class="small">✓ Last sent <b>${esc(sent.sentAt)}</b> by ${esc(sent.sentBy)} to: ${inviteeNames(sent.attendees).map(esc).join(', ')}</p>` : ''}
+        ${sendHistory(s.slotId)}
       </div>`;
   }
 
@@ -860,7 +889,7 @@
     },
     'send-meetings': el => {
       const one = el.dataset.slot ? slotById(el.dataset.slot) : null;
-      const sent = one && (S.data.meetings || []).some(m => m.slotId === one.slotId);
+      const sent = one && !!lastSent(one.slotId);
       const msg = one
         ? `${sent ? 'Send the invite for ' + one.label + ' AGAIN? People will get a second meeting.' : 'Create the Teams meeting for ' + one.label + ' and send the invite now?'}`
         : 'Create a Teams meeting for every session this week that has sign-ups and has not been sent yet, and send the invites now?';

@@ -280,10 +280,12 @@ window.MockApi = (function () {
       weekData(db, w, u).slots.forEach(s => {
         if (p.slotIds && !p.slotIds.includes(s.slotId)) return;
         if (slotDate(w, s.day) + 'T' + s.start <= vnNow()) return;
-        if (db.meetings.some(m => m.weekStart === w && m.slotId === s.slotId) && !p.force) return;
-        if (s.type !== 'all' && !active(db, w, s.slotId).length) return;
-        db.meetings = db.meetings.filter(m => !(m.weekStart === w && m.slotId === s.slotId));
-        db.meetings.push({ weekStart: w, slotId: s.slotId, start: s.start, sentAt: vnNow(), sentBy: u.name }); n++;
+        const before = db.meetings.some(m => m.weekStart === w && m.slotId === s.slotId && m.status !== 'failed');
+        if (before && !p.force) return;
+        const regs = active(db, w, s.slotId);
+        if (s.type !== 'all' && !regs.length) return;
+        const emails = s.type === 'all' ? db.members.filter(m => m.role !== 'tutor').map(m => m.email) : regs.map(r => r.email);
+        db.meetings.push({ weekStart: w, slotId: s.slotId, start: s.start, end: s.end, attendees: emails.join(';'), sentAt: vnNow().replace('T', ' ').slice(0, 16), sentBy: u.name, status: before ? 'resent' : 'sent', note: '' }); n++;
       });
       return { week: weekData(db, w, u), warnings: [], message: 'Demo: would send ' + n + ' meeting invite(s) to Teams' };
     },

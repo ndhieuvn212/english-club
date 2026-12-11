@@ -376,3 +376,6 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .week-rep tr.below td { background: rgba(220, 60, 60, .05); }
 .meet-tbl tr.muted td { opacity: .55; }
 .meet-tbl td .btn + .btn { margin-left: 4px; }
+.send-hist { margin-top: 12px; }
+.send-hist summary { cursor: pointer; font-weight: 600; }
+.send-hist table { margin-top: 8px; font-size: 13px; }

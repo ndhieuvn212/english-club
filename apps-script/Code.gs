@@ -19,7 +19,7 @@ const SHEETS = {
   Registrations: ['id', 'weekStart', 'slotId', 'email', 'name', 'topic', 'status', 'createdAt', 'updatedAt', 'approvedBy', 'approvedAt'],
   Attendance: ['weekStart', 'slotId', 'date', 'email', 'name', 'minutes', 'present', 'source', 'updatedAt'],
   SlotOverrides: ['weekStart', 'slotId', 'scope', 'day', 'start', 'end', 'updatedBy', 'updatedAt', 'off'],
-  Meetings: ['weekStart', 'slotId', 'subject', 'start', 'end', 'attendees', 'sentAt', 'sentBy'],
+  Meetings: ['weekStart', 'slotId', 'subject', 'start', 'end', 'attendees', 'sentAt', 'sentBy', 'status', 'note'],
   MonthlyReview: ['month', 'email', 'name', 'team', 'registered', 'approved', 'attended', 'attendanceRate', 'weeksMetTarget', 'weeks', 'rating', 'comment', 'reviewedBy', 'updatedAt'],
 };
 
@@ -435,7 +435,7 @@ function sendMeetings_(week, slotIds, force, user) {
   const d = weekData_(week, Object.assign({}, user, { role: 'admin' }));
   const name = String(cfg.CLUB_NAME || 'English Club');
   const sent = {};
-  rows_('Meetings').filter(m => m.weekStart === week).forEach(m => { sent[String(m.slotId)] = m; });
+  rows_('Meetings').filter(m => m.weekStart === week && lc_(m.status) !== 'failed').forEach(m => { sent[String(m.slotId)] = m; });
   const memberBy = {};
   rows_('Members').forEach(m => { memberBy[lc_(m.email)] = m; });
   const invite = email => (memberBy[email] ? inviteEmail_(memberBy[email], cfg) : email);
@@ -464,12 +464,19 @@ function sendMeetings_(week, slotIds, force, user) {
       start: stamp(date, s.start), end: stamp(date, s.end), attendees: attendees.join(';'),
       content: '<p><b>' + esc_(name + ' – ' + s.label) + '</b><br>' + DAYS_LONG_[s.day] + ' ' + date + ' · ' + s.start + '–' + s.end + ' (GMT+7)</p>' + (topics ? '<p>Topics:</p><ul>' + topics + '</ul>' : '<p>All members are invited.</p>'),
     };
-    const resp = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true });
-    if (resp.getResponseCode() >= 300) { fails.push(s.label + ' (HTTP ' + resp.getResponseCode() + ')'); return; }
-    withLock_(() => {
-      deleteRows_('Meetings', m => m.weekStart === week && String(m.slotId) === s.slotId);
-      append_('Meetings', { weekStart: week, slotId: s.slotId, subject: body.subject, start: s.start, end: s.end, attendees: body.attendees, sentAt: stamp_(), sentBy: user.name });
-    });
+    let code = 0, note = '';
+    try {
+      const resp = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true });
+      code = resp.getResponseCode();
+      if (code >= 300) note = 'HTTP ' + code + ': ' + String(resp.getContentText()).slice(0, 200);
+    } catch (e) { note = String(e.message || e).slice(0, 200); }
+    const good = code && code < 300;
+    // Lịch sử: mỗi lần gửi (kể cả gửi lại / lỗi) là 1 dòng mới trong sheet Meetings
+    withLock_(() => append_('Meetings', {
+      weekStart: week, slotId: s.slotId, subject: body.subject, start: s.start, end: s.end, attendees: body.attendees,
+      sentAt: "'" + stamp_().slice(0, 16), sentBy: user.name, status: good ? (sent[s.slotId] ? 'resent' : 'sent') : 'failed', note: note,
+    }));
+    if (!good) { fails.push(s.label + ' (' + (code ? 'HTTP ' + code : 'error') + ')'); return; }
     ok++;
   });
   if (fails.length && !ok) throw new Error('The flow did not accept the invites: ' + fails.join(', ') + ' – check MEETING_FLOW_URL and the flow');
@@ -617,7 +624,7 @@ function weekData_(weekStart, user) {
     memberCount: members.length,
     members: isAdmin ? members.map(m => ({ email: lc_(m.email), name: m.name, team: m.team, invite: inviteEmail_(m, cfg) })) : [],
     slots, removedSlots, registrations: regs, attendance,
-    meetings: isAdmin ? rows_('Meetings').filter(m => m.weekStart === week).map(m => ({ slotId: String(m.slotId), sentAt: m.sentAt, sentBy: m.sentBy, start: m.start })) : [],
+    meetings: isAdmin ? rows_('Meetings').filter(m => m.weekStart === week).map(m => ({ slotId: String(m.slotId), subject: m.subject, sentAt: m.sentAt, sentBy: m.sentBy, start: m.start, end: m.end, attendees: String(m.attendees || ''), status: lc_(m.status || 'sent'), note: m.note })) : [],
   };
 }
 
