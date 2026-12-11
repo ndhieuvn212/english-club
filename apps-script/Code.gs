@@ -40,10 +40,9 @@ const DEFAULT_SLOTS = [
   ['S12', 'Session 6', 'WED', '20:00', '21:00', 'small', 4, 'TRUE'],
   ['S5', 'Session 7', 'THU', '20:00', '21:00', 'small', 4, 'TRUE'],
   ['S6', 'Session 8', 'FRI', '08:00', '09:00', 'small', 4, 'TRUE'],
-  ['S7', 'Session 9', 'FRI', '20:00', '21:00', 'small', 4, 'TRUE'],
-  ['S8', 'Session 10', 'SAT', '10:00', '11:00', 'small', 4, 'TRUE'],
-  ['S9', 'Session 11', 'SAT', '20:00', '21:00', 'small', 4, 'TRUE'],
-  ['S10', 'Session 12', 'SUN', '20:00', '21:00', 'small', 4, 'TRUE'],
+  ['S8', 'Session 9', 'SAT', '10:00', '11:00', 'small', 4, 'TRUE'],
+  ['S9', 'Session 10', 'SAT', '20:00', '21:00', 'small', 4, 'TRUE'],
+  ['S10', 'Session 11', 'SUN', '20:00', '21:00', 'small', 4, 'TRUE'],
   ['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE'],
 ];
 
