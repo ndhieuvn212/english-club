@@ -21,6 +21,7 @@ const SHEETS = {
   SlotOverrides: ['weekStart', 'slotId', 'scope', 'day', 'start', 'end', 'updatedBy', 'updatedAt', 'off'],
   Meetings: ['weekStart', 'slotId', 'subject', 'start', 'end', 'attendees', 'sentAt', 'sentBy', 'status', 'note'],
   MeetingLinks: ['weekStart', 'slotId', 'joinUrl', 'subject', 'createdAt'],
+  Feedback: ['id', 'weekStart', 'slotId', 'email', 'name', 'minutes', 'turns', 'summary', 'good', 'improve', 'tips', 'status', 'createdBy', 'createdAt', 'updatedAt', 'publishedAt'],
   MonthlyReview: ['month', 'email', 'name', 'team', 'registered', 'approved', 'attended', 'attendanceRate', 'weeksMetTarget', 'weeks', 'rating', 'comment', 'reviewedBy', 'updatedAt'],
 };
 
@@ -51,7 +52,7 @@ const DEFAULT_SLOTS = [
   ['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE'],
 ];
 
-const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings'];
+const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback'];
 
 /* =============================================================
  * Setup & triggers (chạy tay trong editor)
@@ -420,6 +421,70 @@ const ACTIONS = {
   },
 
   // Nút "🔔 Test Teams": gửi 1 tin ngắn để kiểm tra kết nối.
+  // Góp ý học tập sau mỗi buổi. Thành viên chỉ thấy góp ý ĐÃ CÔNG BỐ của chính mình.
+  myFeedback(p, user) {
+    const email = user.role === 'admin' && p.email ? lc_(p.email) : lc_(user.email);
+    const items = rows_('Feedback')
+      .filter(f => lc_(f.email) === email && lc_(f.status) === 'published')
+      .map(f => fbOut_(f, slotLabel_(f)))
+      .sort((a, b) => String(b.weekStart + b.date).localeCompare(String(a.weekStart + a.date)));
+    return { items };
+  },
+
+  // items: [{ id?, weekStart, slotId, email | name, minutes, turns, summary, good, improve, tips }]
+  // good/improve/tips: mảng câu hoặc chuỗi nhiều dòng. Trùng (tuần, buổi, người) thì cập nhật, mới thì lưu nháp.
+  saveFeedback(p, user) {
+    return withLock_(() => {
+      sheet_('Feedback');
+      const all = rows_('Feedback');
+      const members = rows_('Members');
+      const cfg = cfg_();
+      let added = 0, updated = 0;
+      const skipped = [];
+      let week = p.weekStart ? mondayOf_(p.weekStart) : '';
+      (p.items || []).forEach(it => {
+        const ex0 = it.id ? all.find(f => f.id === it.id) : null;
+        const wk = ex0 ? ex0.weekStart : mondayOf_(it.weekStart || p.weekStart || todayVN_());
+        const slotId = String(ex0 ? ex0.slotId : (it.slotId || p.slotId || ''));
+        const m = ex0 ? member_(ex0.email) : findMember_(members, it.email || it.name, cfg);
+        if (!m || !slotId) { skipped.push(it.name || it.email || '?'); return; }
+        week = week || wk;
+        const obj = { updatedAt: stamp_() };
+        ['summary', 'good', 'improve', 'tips'].forEach(k => { if (it[k] !== undefined) obj[k] = safeCell_(Array.isArray(it[k]) ? it[k].join('\n') : String(it[k] || '')); });
+        ['minutes', 'turns'].forEach(k => { if (it[k] !== undefined && it[k] !== '') obj[k] = Number(it[k]) || 0; });
+        const ex = ex0 || all.find(f => f.weekStart === wk && String(f.slotId) === slotId && lc_(f.email) === lc_(m.email));
+        if (ex) { update_('Feedback', ex, obj); updated++; }
+        else {
+          append_('Feedback', Object.assign({ id: Utilities.getUuid().slice(0, 8), weekStart: wk, slotId, email: lc_(m.email), name: m.name, status: 'draft', createdBy: user.name, createdAt: stamp_() }, obj));
+          added++;
+        }
+      });
+      const msg = 'Saved feedback: ' + added + ' new, ' + updated + ' updated' + (skipped.length ? ' – not matched to a member: ' + skipped.join(', ') : '');
+      return { week: weekData_(week || p.weekStart, user), message: msg, skipped };
+    });
+  },
+
+  publishFeedback(p, user) {
+    return withLock_(() => {
+      const ids = p.ids || [];
+      const on = p.publish !== false;
+      let n = 0;
+      rows_('Feedback').filter(f => ids.indexOf(f.id) >= 0).forEach(f => {
+        update_('Feedback', f, { status: on ? 'published' : 'draft', publishedAt: on ? stamp_() : '', updatedAt: stamp_() });
+        n++;
+      });
+      return { week: weekData_(p.weekStart, user), message: (on ? 'Published ' : 'Moved back to draft: ') + n + ' feedback(s)' };
+    });
+  },
+
+  deleteFeedback(p, user) {
+    return withLock_(() => {
+      const ids = p.ids || [];
+      deleteRows_('Feedback', f => ids.indexOf(f.id) >= 0);
+      return { week: weekData_(p.weekStart, user), message: 'Deleted ' + ids.length + ' feedback(s)' };
+    });
+  },
+
   testTeams(p, user) {
     postTeamsCard_({
       $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', type: 'AdaptiveCard', version: '1.4',
@@ -681,6 +746,7 @@ function weekData_(weekStart, user) {
     members: isAdmin ? members.map(m => ({ email: lc_(m.email), name: m.name, team: m.team, invite: inviteEmail_(m, cfg) })) : [],
     slots, removedSlots, registrations: regs, attendance,
     meetingLinks: meetingLinks_(week),
+    feedback: feedbackFor_(week, user),
     meetings: isAdmin ? rows_('Meetings').filter(m => m.weekStart === week && lc_(m.status) !== 'link').map(m => ({ slotId: String(m.slotId), subject: m.subject, sentAt: m.sentAt, sentBy: m.sentBy, start: m.start, end: m.end, attendees: String(m.attendees || ''), status: lc_(m.status || 'sent'), note: m.note })) : [],
   };
 }
@@ -835,6 +901,51 @@ function mondaysInMonth_(month, overlapping) {
     if (inside || (overlapping && overlaps)) out.push(w);
   }
   return out;
+}
+
+/* =============================================================
+ * Feedback
+ * ============================================================= */
+
+function feedbackFor_(week, user) {
+  const sh = SpreadsheetApp.getActive().getSheetByName('Feedback');
+  if (!sh) return [];
+  const isAdmin = user.role === 'admin';
+  return rows_('Feedback')
+    .filter(f => f.weekStart === week && (isAdmin || (lc_(f.email) === lc_(user.email) && lc_(f.status) === 'published')))
+    .map(f => fbOut_(f));
+}
+
+function fbOut_(f, extra) {
+  const lines = v => String(v || '').split('\n').map(x => x.replace(/^'/, '').trim()).filter(Boolean);
+  return Object.assign({
+    id: f.id, weekStart: f.weekStart, slotId: String(f.slotId), email: lc_(f.email), name: f.name,
+    minutes: f.minutes, turns: f.turns, summary: String(f.summary || '').replace(/^'/, ''),
+    good: lines(f.good), improve: lines(f.improve), tips: lines(f.tips),
+    status: lc_(f.status || 'draft'), publishedAt: f.publishedAt, updatedAt: f.updatedAt,
+  }, extra || {});
+}
+
+function slotLabel_(f) {
+  let s = null;
+  try { s = slotById_(f.slotId) ? slotAt_(f.weekStart, f.slotId) : null; } catch (e) { s = null; }
+  if (!s) return { label: String(f.slotId), date: f.weekStart };
+  return { label: s.label, day: s.day, start: s.start, date: slotDate_(f.weekStart, String(s.day).toUpperCase()) };
+}
+
+/** Tìm thành viên theo email đăng nhập, email Teams hoặc tên (có dấu / không dấu). */
+function findMember_(members, key, cfg) {
+  const k = lc_(key);
+  if (!k) return null;
+  return members.find(m => lc_(m.email) === k) ||
+    members.find(m => inviteEmail_(m, cfg) === k) ||
+    members.find(m => nameKey_(m.name) === nameKey_(key)) || null;
+}
+
+/** Ô bắt đầu bằng = + - @ bị Sheets hiểu là công thức → thêm dấu ' phía trước. */
+function safeCell_(v) {
+  v = String(v);
+  return /^[=+\-@]/.test(v) ? "'" + v : v;
 }
 
 /* =============================================================

@@ -93,6 +93,7 @@ window.MockApi = (function () {
       attendance: db.attendance.filter(a => a.weekStart === week).map(a => Object.assign({}, a)),
       meetingLinks: Object.fromEntries((db.meetings || []).filter(m => m.weekStart === week && m.status !== 'failed' && m.status !== 'reset').map(m => [m.slotId, 'https://teams.microsoft.com/l/meetup-join/demo-' + m.slotId])),
       meetings: admin ? (db.meetings || []).filter(m => m.weekStart === week) : [],
+      feedback: (db.feedback || []).filter(f => f.weekStart === week && (admin || (f.email === lc(user.email) && f.status === 'published'))).map(f => Object.assign({}, f)),
     };
   }
 
@@ -300,6 +301,46 @@ window.MockApi = (function () {
       ids.forEach(id => db.meetings.push({ weekStart: w, slotId: id, start: state[id].start, end: state[id].end, attendees: '', sentAt: vnNow().replace('T', ' ').slice(0, 16), sentBy: u.name, status: 'reset', note: 'Marked as not sent' }));
       return { week: weekData(db, w, u), warnings: [], message: ids.length + ' session(s) marked as not sent – you can send them again' };
     },
+    myFeedback(db, p, u) {
+      const items = (db.feedback || []).filter(f => f.email === lc(u.email) && f.status === 'published').map(f => {
+        const s = db.slots.find(x => x.slotId === f.slotId) || {};
+        return Object.assign({}, f, { label: s.label || f.slotId, day: s.day, start: s.start, date: s.day ? slotDate(f.weekStart, s.day) : f.weekStart });
+      }).sort((a, b) => (b.weekStart + b.date).localeCompare(a.weekStart + a.date));
+      return { items };
+    },
+    saveFeedback(db, p, u) {
+      db.feedback = db.feedback || [];
+      let added = 0, updated = 0, week = p.weekStart ? mondayOf(p.weekStart) : '';
+      const skipped = [];
+      const arr = v => Array.isArray(v) ? v : String(v || '').split('\n').map(x => x.trim()).filter(Boolean);
+      (p.items || []).forEach(it => {
+        let ex = it.id ? db.feedback.find(f => f.id === it.id) : null;
+        const k = lc(it.email || it.name);
+        const m = ex ? db.members.find(x => x.email === ex.email) : (db.members.find(x => lc(x.email) === k) || db.members.find(x => nameKey(x.name) === nameKey(it.email || it.name)));
+        const slotId = ex ? ex.slotId : String(it.slotId || '');
+        if (!m || !slotId) { skipped.push(it.name || it.email || '?'); return; }
+        const wk = ex ? ex.weekStart : mondayOf(it.weekStart || p.weekStart);
+        week = week || wk;
+        ex = ex || db.feedback.find(f => f.weekStart === wk && f.slotId === slotId && f.email === lc(m.email));
+        const patch = {};
+        ['good', 'improve', 'tips'].forEach(x => { if (it[x] !== undefined) patch[x] = arr(it[x]); });
+        if (it.summary !== undefined) patch.summary = String(it.summary || '');
+        ['minutes', 'turns'].forEach(x => { if (it[x] !== undefined && it[x] !== '') patch[x] = Number(it[x]) || 0; });
+        if (ex) { Object.assign(ex, patch); updated++; }
+        else { db.feedback.push(Object.assign({ id: uid(), weekStart: wk, slotId, email: lc(m.email), name: m.name, minutes: '', turns: '', summary: '', good: [], improve: [], tips: [], status: 'draft' }, patch)); added++; }
+      });
+      return { week: weekData(db, week || p.weekStart, u), skipped, message: 'Saved feedback: ' + added + ' new, ' + updated + ' updated' + (skipped.length ? ' – not matched to a member: ' + skipped.join(', ') : '') };
+    },
+    publishFeedback(db, p, u) {
+      const on = p.publish !== false;
+      const list = (db.feedback || []).filter(f => (p.ids || []).includes(f.id));
+      list.forEach(f => { f.status = on ? 'published' : 'draft'; });
+      return { week: weekData(db, p.weekStart, u), message: (on ? 'Published ' : 'Moved back to draft: ') + list.length + ' feedback(s)' };
+    },
+    deleteFeedback(db, p, u) {
+      db.feedback = (db.feedback || []).filter(f => !(p.ids || []).includes(f.id));
+      return { week: weekData(db, p.weekStart, u), message: 'Deleted ' + (p.ids || []).length + ' feedback(s)' };
+    },
     testTeams: () => ({ message: 'Demo: would send a test message to Teams' }),
     weekReport: (db, p, u) => weekReport(db, mondayOf(p.weekStart), u),
     sendWeekReport: (db, p, u) => Object.assign(weekReport(db, mondayOf(p.weekStart), u), { message: 'Demo: would send the week report (' + mondayOf(p.weekStart) + ') to Teams' }),
@@ -327,7 +368,7 @@ window.MockApi = (function () {
     return { week: weekData(db, p.weekStart, u), warnings: [], message: (status === 'approved' ? 'Approved ' : 'Rejected ') + ids.length + ' sign-up(s)' };
   }
 
-  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings'];
+  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback'];
 
   async function call(action, payload, token) {
     await new Promise(r => setTimeout(r, 150));

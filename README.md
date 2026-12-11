@@ -170,3 +170,13 @@ Tab **Admin → Weekly report** → chọn 1 ngày trong tuần → **Generate r
 3. Tab **Admin → 📅 Teams meetings**: **🤖 Send N invite(s)** (cả tuần) hoặc **🤖 Send invite** từng buổi. Mỗi lần gửi (kể cả gửi lại / lỗi) là 1 dòng trong sheet `Meetings`: gửi lúc nào, ai gửi, gửi cho những email nào, kết quả. Xem trên web ở **📜 Send history** (tab Admin và trong cửa sổ từng buổi). Buổi đã gửi thì không gửi lại, trừ khi bấm **Send again**. Muốn gửi lại từ đầu (vd. sau khi sửa flow): bấm **↺ Reset** ở buổi đó hoặc **↺ Reset week** – chỉ đánh dấu "chưa gửi", không xoá lịch sử và không huỷ gì trong Teams.
 4. Tự gửi lúc 00:05 thứ Hai: chạy hàm `setupMeetingTrigger` 1 lần trong Apps Script và đặt `AUTO_SEND_MEETINGS = true`.
 5. Link **🎥 Join** trên web: trong flow, sau bước *Create a Teams meeting* (bên trong For each) thêm **Google Sheets → Insert row** vào sheet này, tab `Meetings`: `weekStart` = `items('For_each')?['weekStart']`, `slotId` = `items('For_each')?['slotId']`, `status` = `link`, `note` = `body('Create_a_Teams_meeting')?['onlineMeeting']?['joinUrl']`. Web hiện nút **🎥 Join Teams meeting** cho mọi người trong cửa sổ buổi học (và 🎥 trên lịch).
+
+### Góp ý học tập sau buổi họp (📝 Feedback)
+Mục đích: mỗi người biết mình **làm tốt gì**, **cần khắc phục gì** và **nên thử gì buổi sau**. Không chấm điểm, không xếp hạng. Tutor duyệt và công bố.
+1. Trong buổi họp: **More (⋯) → Record and transcribe → Start transcription**.
+2. Sau buổi: mở cuộc họp trong lịch Teams → **Recap → Transcript → Download** (.vtt/.docx) và **Attendance → Download** (.csv). Bỏ 2 file vào thư mục `transcripts/` (đã nằm trong `.gitignore`, không bao giờ được đẩy lên GitHub).
+3. Nhờ Claude Code: *"đánh giá buổi Session 8 tuần 14/12"*. Claude dùng skill `english-feedback` để tạo góp ý cho từng người và lưu thành **bản nháp**: gọi thẳng API, hoặc tạo file `.json` để bạn tự import.
+4. Vào **Admin → 📝 Learning feedback**: chọn buổi, sửa nếu cần, rồi bấm **✓ Publish** (hoặc **Publish all drafts**). Muốn import tay thì dùng 📥 Import file (.json) hoặc dán JSON.
+5. Thành viên xem góp ý của chính mình ở tab **📝 My feedback** và trong cửa sổ của buổi học đó. Mỗi người chỉ thấy phần đã công bố của mình.
+
+Dữ liệu nằm ở sheet `Feedback` (tự tạo khi lưu lần đầu).
