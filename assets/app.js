@@ -403,6 +403,7 @@
     if (s.type === 'all') {
       return wrapModal(`${head}
         <p>A shared session for all ${S.data.memberCount} members – no sign-up needed, everyone joins.</p>
+        ${meetingTools(s, past)}
         ${timeEditor(s, past)}`);
     }
     const regs = S.data.registrations.filter(r => r.slotId === s.slotId);
@@ -456,8 +457,55 @@
       <h4>Members & topics</h4>
       <ul class="people">${people}</ul>
       ${isAdmin() && !weekStarted() && regs.some(r => r.status === 'pending') ? `<div class="admin-row"><button class="btn ok" data-act="approve-slot" data-slot="${s.slotId}">Approve &amp; lock all</button></div>` : ''}
+      ${meetingTools(s, past)}
       ${me}
       ${timeEditor(s, past)}`);
+  }
+
+  /* Tutor/admin: invite the people who signed up to a Teams meeting */
+  function attendees(s) {
+    const invite = email => (S.data.members.find(m => m.email === email) || {}).invite || email;
+    const list = s.type === 'all' ? S.data.members.map(m => m.invite || m.email) : activeRegs(s.slotId).map(r => invite(r.email));
+    return [...new Set(list.filter(Boolean))];
+  }
+
+  function teamsLink(s, emails) {
+    const date = slotDate(s);
+    const at = hm => hm === '24:00' ? `${addDays(date, 1)}T00:00:00+07:00` : `${date}T${hm}:00+07:00`;
+    const topics = s.type === 'all' ? [] : activeRegs(s.slotId).map(r => `- ${r.name}${r.topic ? ': ' + r.topic : ''}`);
+    const q = {
+      subject: `${CFG.CLUB_NAME || 'English Club'} – ${s.label}`,
+      startTime: at(s.start),
+      endTime: at(s.end),
+      content: `${s.label} · ${DAY_LONG[s.day]} ${dm(date)} · ${s.start}–${s.end} (GMT+7)` + (topics.length ? `\n\nTopics:\n${topics.join('\n')}` : ''),
+      attendees: emails.join(','),
+    };
+    return 'https://teams.microsoft.com/l/meeting/new?' + Object.keys(q).map(k => k + '=' + encodeURIComponent(q[k])).join('&');
+  }
+
+  function meetingTools(s, past) {
+    if (!isAdmin() || past) return '';
+    const emails = attendees(s);
+    if (!emails.length) return '<div class="admin-row meet-row"><p class="muted small">📅 Nobody has signed up yet – nothing to invite.</p></div>';
+    return `
+      <div class="admin-row meet-row">
+        <div class="row">
+          <a class="btn primary sm" href="${esc(teamsLink(s, emails))}" target="_blank" rel="noopener">📅 Create Teams meeting</a>
+          <button class="btn sm" data-act="copy-emails" data-slot="${s.slotId}">📋 Copy emails (${emails.length})</button>
+        </div>
+        <p class="muted small">Opens a new Teams meeting with the time, title and these people already filled in: ${emails.map(esc).join('; ')}</p>
+      </div>`;
+  }
+
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (_) { /* fall back below */ }
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+    ta.remove();
+    return ok;
   }
 
   /* Tutor/admin: change a session's day & time (same as drag & drop, also works on mobile) */
@@ -706,6 +754,12 @@
       if (!start || !end) return toast('Please enter a start and end time', 'warn');
       if (end <= start) return toast('The end time must be after the start time', 'warn');
       mutate('moveSlot', { slotId: el.dataset.slot, day, start, end, scope: el.dataset.scope });
+    },
+    'copy-emails': async el => {
+      const s = slotById(el.dataset.slot);
+      const text = attendees(s).join('; ');
+      if (await copyText(text)) toast('Copied ' + attendees(s).length + ' email(s) – paste them into "Required" in Outlook/Teams', 'ok');
+      else window.prompt('Copy these emails:', text);
     },
     'move-reset': el => mutate('moveSlot', { slotId: el.dataset.slot, reset: true }),
     'slot-remove': async el => {

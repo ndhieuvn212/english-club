@@ -51,7 +51,7 @@ Reset dữ liệu demo: mở DevTools console → `MockApi.reset(); location.rel
    |---|---|
    | `Config` | `MIN_PER_WEEK` (2), `AUTO_APPROVE` (false), `ATTEND_MIN_MINUTES` (20), `REG_OPEN_WEEKS_AHEAD` (1) |
    | `Slots` | 10 buổi small group + 1 buổi All Members như lịch gốc. Sửa giờ / sức chứa (`capacity`) / tắt buổi (`active`) trực tiếp ở đây |
-   | `Members` | `email, name, team, role (admin/member/tutor), active` – **thêm 14 thành viên vào đây**. Cột `name` dùng để đăng nhập (mật khẩu = tên), nên tên không được trùng. Sửa tên admin cho đúng người |
+   | `Members` | `email, name, team, role (admin/member/tutor), active, teams` – cột `teams` là Teams ID (vd. `hieu.nguyen`, tự thêm `@` + `TEAMS_EMAIL_DOMAIN`) hoặc email Teams đầy đủ, dùng để mời họp; để trống thì dùng `email` – **thêm 14 thành viên vào đây**. Cột `name` dùng để đăng nhập (mật khẩu = tên), nên tên không được trùng. Sửa tên admin cho đúng người |
    | `Registrations` | Mỗi lượt đăng ký: tuần, buổi, chủ đề, trạng thái `pending` (đã đăng ký, chưa khoá) / `approved` (đã khoá) / `rejected` / `cancelled` |
    | `Attendance` | Điểm danh: số phút, có mặt, nguồn (`csv/manual`) |
    | `MonthlyReview` | Báo cáo + điểm/nhận xét cuối tháng |
@@ -98,6 +98,16 @@ Sự kiện được gửi (sửa ở `Config` → `TEAMS_NOTIFY`, cách nhau b�
 - Trên điện thoại (không có lưới lịch): mở buổi → **🕒 Change day & time**.
 - Các tuần đã qua **không bao giờ bị đổi**, nên báo cáo tháng vẫn đúng. Người đã đăng ký vẫn giữ chỗ. Không đổi được buổi đã bắt đầu, hoặc đổi sang giờ đã qua.
 - Dữ liệu lưu ở sheet `SlotOverrides` (tự tạo). Sheet `Slots` vẫn là giờ gốc. Xoá một dòng trong `SlotOverrides` là bỏ thay đổi đó.
+
+---
+
+### Tạo lịch Teams cho người đã đăng ký (tutor / admin)
+
+Mở một buổi trên lịch:
+- **📅 Create Teams meeting**: mở cửa sổ tạo cuộc họp mới trong Teams, đã điền sẵn tiêu đề, giờ (GMT+7), danh sách người đã đăng ký và chủ đề của họ. Tutor kiểm tra lại rồi bấm **Send**.
+- **📋 Copy emails**: copy email những người đã đăng ký (cách nhau bằng `; `) để dán vào ô *Required* trong Outlook.
+
+Buổi All Members mời tất cả thành viên. Email lấy từ cột `Members.teams`. Sheet cũ: chạy lại `setup` để thêm cột `teams` và key `TEAMS_EMAIL_DOMAIN`.
 
 ---
 

@@ -15,7 +15,7 @@ const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 const SHEETS = {
   Config: ['key', 'value', 'note'],
   Slots: ['slotId', 'label', 'day', 'start', 'end', 'type', 'capacity', 'active'],
-  Members: ['email', 'name', 'team', 'role', 'active'],
+  Members: ['email', 'name', 'team', 'role', 'active', 'teams'],
   Registrations: ['id', 'weekStart', 'slotId', 'email', 'name', 'topic', 'status', 'createdAt', 'updatedAt', 'approvedBy', 'approvedAt'],
   Attendance: ['weekStart', 'slotId', 'date', 'email', 'name', 'minutes', 'present', 'source', 'updatedAt'],
   SlotOverrides: ['weekStart', 'slotId', 'scope', 'day', 'start', 'end', 'updatedBy', 'updatedAt', 'off'],
@@ -28,6 +28,7 @@ const DEFAULT_CONFIG = [
   ['ATTEND_MIN_MINUTES', '20', 'Số phút tối thiểu (từ file CSV điểm danh) để tính là có mặt'],
   ['REG_OPEN_WEEKS_AHEAD', '1', 'Được đăng ký trước tối đa bao nhiêu tuần'],
   ['TEAMS_WEBHOOK_URL', '', 'URL webhook của Teams Workflows ("Post to a channel when a webhook request is received"). Để trống = không gửi'],
+  ['TEAMS_EMAIL_DOMAIN', 'cisbox.com', 'Đuôi email gắn vào Teams ID ở cột Members.teams (vd. hieu.nguyen → hieu.nguyen@cisbox.com)'],
   ['TEAMS_NOTIFY', 'register,cancel,approve,reject,move', 'Các sự kiện gửi lên Teams channel, cách nhau bằng dấu phẩy'],
 ];
 
@@ -53,6 +54,15 @@ const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance',
 
 function setup() {
   Object.keys(SHEETS).forEach(ensureSheet_);
+  // Sheet cũ: thêm các cột mới (vd. Members.teams) vào cuối hàng tiêu đề
+  Object.keys(SHEETS).forEach(name => {
+    const sh = sheet_(name);
+    const head = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(String);
+    SHEETS[name].filter(h => head.indexOf(h) < 0).forEach(h => {
+      const c = sh.getLastColumn() + 1;
+      sh.getRange(1, c).setValue(h).setFontWeight('bold');
+    });
+  });
   const haveKeys = rows_('Config').map(r => r.key);
   DEFAULT_CONFIG.forEach(r => { if (haveKeys.indexOf(r[0]) < 0) sheet_('Config').appendRow(r); });
   if (sheet_('Slots').getLastRow() < 2) DEFAULT_SLOTS.forEach(r => sheet_('Slots').appendRow(r));
@@ -377,7 +387,7 @@ function weekData_(weekStart, user) {
       AUTO_APPROVE: bool_(cfg.AUTO_APPROVE),
     },
     memberCount: members.length,
-    members: isAdmin ? members.map(m => ({ email: lc_(m.email), name: m.name, team: m.team })) : [],
+    members: isAdmin ? members.map(m => ({ email: lc_(m.email), name: m.name, team: m.team, invite: inviteEmail_(m, cfg) })) : [],
     slots, removedSlots, registrations: regs, attendance,
   };
 }
@@ -697,6 +707,14 @@ function cfg_() {
 
 function member_(email) {
   return rows_('Members').find(m => lc_(m.email) === lc_(email));
+}
+
+/** Email dùng để mời họp Teams: cột teams (Teams ID hoặc email), không có thì dùng cột email. */
+function inviteEmail_(m, cfg) {
+  const t = lc_(m.teams);
+  if (!t) return lc_(m.email);
+  if (t.indexOf('@') >= 0) return t;
+  return t + '@' + String((cfg || cfg_()).TEAMS_EMAIL_DOMAIN || 'cisbox.com').replace(/^@/, '').trim();
 }
 
 function activeMembers_() {

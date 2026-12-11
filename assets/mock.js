@@ -2,7 +2,7 @@
 // Chỉ dùng khi APP_CONFIG.API_URL để trống. Logic giống apps-script/Code.gs.
 window.MockApi = (function () {
   'use strict';
-  const KEY = 'ec_mock_db_v7';
+  const KEY = 'ec_mock_db_v8';
   const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
   const MIN_PER_WEEK = 2, AHEAD = 1, ATTEND_MIN = 20;
 
@@ -24,7 +24,8 @@ window.MockApi = (function () {
     const members = [{ email: 'admin@demo.vn', name: 'Admin', team: 'Dev VN', role: 'admin' }];
     NAMES.forEach(n => {
       const p = n.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase().split(' ');
-      members.push({ email: `${p[p.length - 1]}.${p[0]}@demo.vn`, name: n, team: ['Backend', 'Frontend', 'QA', 'Mobile'][members.length % 4], role: 'member' });
+      // Teams ID dùng thử: mọi thành viên = hieu.nguyen (→ hieu.nguyen@cisbox.com). Sẽ thay bằng danh sách thật.
+      members.push({ email: `${p[p.length - 1]}.${p[0]}@demo.vn`, name: n, team: ['Backend', 'Frontend', 'QA', 'Mobile'][members.length % 4], role: 'member', teams: 'hieu.nguyen' });
     });
     const slots = [
       ['S2', 'MON', '20:00', '21:00'], ['S11', 'TUE', '08:00', '09:00'], ['S3', 'TUE', '20:00', '21:00'], ['S4', 'WED', '08:00', '09:00'], ['S12', 'WED', '20:00', '21:00'],
@@ -85,7 +86,7 @@ window.MockApi = (function () {
       weekStart: week, now: vnNow(), user,
       config: { MIN_PER_WEEK, REG_OPEN_WEEKS_AHEAD: AHEAD, AUTO_APPROVE: false },
       memberCount: db.members.length,
-      members: admin ? db.members.map(m => ({ email: m.email, name: m.name, team: m.team })) : [],
+      members: admin ? db.members.map(m => ({ email: m.email, name: m.name, team: m.team, invite: !m.teams ? m.email : m.teams.includes('@') ? m.teams : m.teams + '@cisbox.com' })) : [],
       slots: db.slots.map(s => effSlot(db, s, week)).filter(s => !s.off),
       removedSlots: admin ? db.slots.map(s => effSlot(db, s, week)).filter(s => s.off).map(s => Object.assign(s, { off: s.moved })) : [],
       registrations: regs,
