@@ -18,6 +18,7 @@ const SHEETS = {
   Members: ['email', 'name', 'team', 'role', 'active'],
   Registrations: ['id', 'weekStart', 'slotId', 'email', 'name', 'topic', 'status', 'createdAt', 'updatedAt', 'approvedBy', 'approvedAt'],
   Attendance: ['weekStart', 'slotId', 'date', 'email', 'name', 'minutes', 'present', 'source', 'updatedAt'],
+  SlotOverrides: ['weekStart', 'slotId', 'scope', 'day', 'start', 'end', 'updatedBy', 'updatedAt'],
   MonthlyReview: ['month', 'email', 'name', 'team', 'registered', 'approved', 'attended', 'attendanceRate', 'weeksMetTarget', 'weeks', 'rating', 'comment', 'reviewedBy', 'updatedAt'],
 };
 
@@ -27,7 +28,7 @@ const DEFAULT_CONFIG = [
   ['ATTEND_MIN_MINUTES', '20', 'Số phút tối thiểu (từ file CSV điểm danh) để tính là có mặt'],
   ['REG_OPEN_WEEKS_AHEAD', '1', 'Được đăng ký trước tối đa bao nhiêu tuần'],
   ['TEAMS_WEBHOOK_URL', '', 'URL webhook của Teams Workflows ("Post to a channel when a webhook request is received"). Để trống = không gửi'],
-  ['TEAMS_NOTIFY', 'register,cancel,approve,reject', 'Các sự kiện gửi lên Teams channel, cách nhau bằng dấu phẩy'],
+  ['TEAMS_NOTIFY', 'register,cancel,approve,reject,move', 'Các sự kiện gửi lên Teams channel, cách nhau bằng dấu phẩy'],
 ];
 
 const DEFAULT_SLOTS = [
@@ -46,7 +47,7 @@ const DEFAULT_SLOTS = [
   ['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE'],
 ];
 
-const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview'];
+const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot'];
 
 /* =============================================================
  * Setup & triggers (chạy tay trong editor)
@@ -140,7 +141,7 @@ const ACTIONS = {
     let note = null;
     const res = withLock_(() => {
       const week = validWeek_(p.weekStart);
-      const slot = slotById_(p.slotId);
+      const slot = slotAt_(week, p.slotId);
       if (!slot || !isActive_(slot)) throw new Error('Session not found');
       if (slot.type === 'all') throw new Error('Everyone is invited to the All Members session automatically, no sign-up needed');
       assertOpen_(week, slot);
@@ -183,7 +184,7 @@ const ACTIONS = {
     const res = withLock_(() => {
       const r = regById_(p.id);
       assertOwner_(r, user);
-      const slot = slotById_(r.slotId);
+      const slot = slotAt_(r.weekStart, r.slotId);
       if (user.role !== 'admin') assertOpen_(r.weekStart, slot);
       if (r.status === 'cancelled') throw new Error('This sign-up is already cancelled');
       update_('Registrations', r, { status: 'cancelled', updatedAt: stamp_() });
@@ -208,7 +209,7 @@ const ACTIONS = {
   importAttendance(p, user) {
     return withLock_(() => {
       const week = validWeek_(p.weekStart, true);
-      const slot = slotById_(p.slotId);
+      const slot = slotAt_(week, p.slotId);
       if (!slot) throw new Error('Session not found');
       let n = 0;
       (p.records || []).forEach(rec => {
@@ -221,10 +222,60 @@ const ACTIONS = {
   setAttendance(p, user) {
     return withLock_(() => {
       const week = validWeek_(p.weekStart, true);
-      const slot = slotById_(p.slotId);
+      const slot = slotAt_(week, p.slotId);
       upsertAttendance_(week, slot, p.email, null, 'manual', !!p.present);
       return { week: weekData_(week, user), warnings: [] };
     });
+  },
+
+  // Tutor/admin đổi ngày/giờ 1 buổi. scope 'week' = chỉ tuần này, 'from' = tuần này và các tuần sau.
+  // reset = bỏ thay đổi "chỉ tuần này", quay về giờ thường lệ.
+  moveSlot(p, user) {
+    let note = null;
+    const res = withLock_(() => {
+      const week = validWeek_(p.weekStart, true);
+      const base = slotById_(p.slotId);
+      if (!base || !isActive_(base)) throw new Error('Session not found');
+      const id = String(base.slotId);
+      const cur = effSlot_(base, week, overrides_());
+      if (slotDate_(week, cur.day) + 'T' + cur.start <= nowVN_()) throw new Error('This session has already started – its time can no longer be changed');
+      const sameWeekOv = o => String(o.slotId) === id && o.scope === 'week' && o.weekStart === week;
+      let scope = p.scope === 'from' ? 'from' : 'week';
+      if (p.reset) {
+        scope = 'reset';
+        deleteRows_('SlotOverrides', sameWeekOv);
+      } else {
+        const day = String(p.day || '').toUpperCase(), start = hhmm_(p.start), end = hhmm_(p.end);
+        if (DAYS.indexOf(day) < 0) throw new Error('Invalid day');
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(start) || !/^([01]\d|2[0-3]):[0-5]\d$|^24:00$/.test(end)) throw new Error('Invalid time (use HH:mm)');
+        if (end <= start) throw new Error('The end time must be after the start time');
+        if (slotDate_(week, day) + 'T' + start <= nowVN_()) throw new Error('The new time is already in the past');
+        if (day === cur.day && start === cur.start && end === cur.end) throw new Error('The time did not change');
+        if (scope === 'from') {
+          deleteRows_('SlotOverrides', o => String(o.slotId) === id && o.weekStart >= week);
+        } else {
+          deleteRows_('SlotOverrides', sameWeekOv);
+        }
+        const usual = effSlot_(base, week, overrides_());
+        // "Chỉ tuần này" mà trùng giờ thường lệ thì không cần lưu gì thêm
+        if (scope === 'from' || usual.day !== day || usual.start !== start || usual.end !== end) {
+          append_('SlotOverrides', { weekStart: week, slotId: id, scope, day, start, end, updatedBy: lc_(user.email), updatedAt: stamp_() });
+        }
+      }
+      const next = effSlot_(base, week, overrides_());
+      const people = activeRegs_(week, id).map(r => r.name);
+      note = [
+        ['Session', base.label],
+        ['Was', slotText_(week, cur).replace(base.label + ' · ', '')],
+        ['Now', slotText_(week, next).replace(base.label + ' · ', '')],
+        ['Applies to', scope === 'from' ? 'This week and all following weeks' : scope === 'reset' ? 'This week (back to the usual time)' : 'This week only'],
+        ['Changed by', user.name],
+      ];
+      if (base.type !== 'all') note.push(['Signed up', people.length ? people.join(', ') : '–']);
+      return { week: weekData_(week, user), warnings: [], message: 'Moved ' + base.label + ' to ' + next.day + ' ' + next.start + '–' + next.end };
+    });
+    if (note) notifyTeams_('move', '🕒 Session time changed', note);
+    return res;
   },
 
   monthlyReport(p) {
@@ -247,11 +298,17 @@ function weekData_(weekStart, user) {
   const week = weekStart ? mondayOf_(weekStart) : mondayOf_(todayVN_());
   const isAdmin = user.role === 'admin';
   const cfg = cfg_();
-  const slots = rows_('Slots').filter(isActive_).map(s => ({
-    slotId: String(s.slotId), label: s.label, day: String(s.day).toUpperCase(),
-    start: hhmm_(s.start), end: hhmm_(s.end), type: s.type === 'all' ? 'all' : 'small',
-    capacity: Number(s.capacity) || 4,
-  }));
+  const ovs = overrides_();
+  const slots = rows_('Slots').filter(isActive_).map(b => {
+    const s = effSlot_(b, week, ovs);
+    const out = {
+      slotId: String(s.slotId), label: s.label, day: s.day,
+      start: s.start, end: s.end, type: s.type === 'all' ? 'all' : 'small',
+      capacity: Number(s.capacity) || 4, moved: s.moved || '',
+    };
+    if (s.usual) out.usual = s.usual;
+    return out;
+  });
   const regs = rows_('Registrations')
     .filter(r => r.weekStart === week && r.status !== 'cancelled')
     .map(r => ({ id: r.id, slotId: String(r.slotId), email: lc_(r.email), name: r.name, topic: r.topic, status: r.status, createdAt: r.createdAt }));
@@ -283,7 +340,7 @@ function setStatus_(p, user, status) {
       const patch = { status, updatedAt: stamp_() };
       if (status === 'approved') { patch.approvedBy = user.email; patch.approvedAt = stamp_(); }
       update_('Registrations', r, patch);
-      const slot = slotById_(r.slotId);
+      const slot = slotAt_(r.weekStart, r.slotId);
       changed.push([r.name, slot ? slotText_(r.weekStart, slot) : r.slotId]);
     });
     const verb = status === 'approved' ? 'Approved' : 'Rejected';
@@ -355,7 +412,9 @@ function buildReview_(month) {
   const min = Number(cfg_().MIN_PER_WEEK || 2);
   const slots = {};
   rows_('Slots').forEach(s => { slots[String(s.slotId)] = s; });
-  const inMonth = (week, slotId) => slots[slotId] && slotDate_(week, String(slots[slotId].day).toUpperCase()).slice(0, 7) === month;
+  const ovs = overrides_();
+  const at = (week, slotId) => effSlot_(slots[slotId], week, ovs);
+  const inMonth = (week, slotId) => slots[slotId] && slotDate_(week, at(week, slotId).day).slice(0, 7) === month;
   const regs = rows_('Registrations').filter(r => r.status !== 'cancelled' && inMonth(r.weekStart, String(r.slotId)));
   const att = rows_('Attendance').filter(a => String(a.date).slice(0, 7) === month && bool_(a.present));
   const weeks = mondaysInMonth_(month).filter(w => w <= todayVN_());
@@ -370,8 +429,8 @@ function buildReview_(month) {
     const weeksMet = weeks.filter(w => mine.filter(r => r.weekStart === w && slots[String(r.slotId)].type !== 'all').length >= min).length;
     const s = saved[email] || {};
     // Chỉ tính các buổi đã diễn ra để tỉ lệ chuyên cần không bị kéo xuống bởi buổi tương lai
-    const done = mine.filter(r => { const sl = slots[String(r.slotId)]; return slotDate_(r.weekStart, String(sl.day).toUpperCase()) + 'T' + hhmm_(sl.end) <= nowVN_(); });
-    const expected = done.length + countAllSessions_(month, slots);
+    const done = mine.filter(r => { const sl = at(r.weekStart, String(r.slotId)); return slotDate_(r.weekStart, sl.day) + 'T' + sl.end <= nowVN_(); });
+    const expected = done.length + countAllSessions_(month, slots, ovs);
     return {
       email, name: m.name, team: m.team,
       registered: mine.length, approved: approved.length, attended,
@@ -382,11 +441,12 @@ function buildReview_(month) {
   });
 }
 
-function countAllSessions_(month, slots) {
+function countAllSessions_(month, slots, ovs) {
   const all = Object.keys(slots).map(k => slots[k]).filter(s => s.type === 'all' && isActive_(s));
   let n = 0;
-  mondaysInMonth_(month, true).forEach(w => all.forEach(s => {
-    if (slotDate_(w, String(s.day).toUpperCase()).slice(0, 7) === month && slotDate_(w, String(s.day).toUpperCase()) <= todayVN_()) n++;
+  mondaysInMonth_(month, true).forEach(w => all.forEach(b => {
+    const d = slotDate_(w, effSlot_(b, w, ovs).day);
+    if (d.slice(0, 7) === month && d <= todayVN_()) n++;
   }));
   return n;
 }
@@ -565,6 +625,11 @@ function update_(name, row, patch) {
   });
 }
 
+function deleteRows_(name, pred) {
+  const sh = sheet_(name);
+  rows_(name).filter(pred).map(r => r._row).sort((a, b) => b - a).forEach(n => sh.deleteRow(n));
+}
+
 function withLock_(fn) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
@@ -588,6 +653,35 @@ function activeMembers_() {
 
 function slotById_(id) {
   return rows_('Slots').find(s => String(s.slotId) === String(id));
+}
+
+/**
+ * Giờ thực tế của 1 buổi trong 1 tuần: giờ gốc trong sheet Slots, rồi áp thay đổi
+ * "từ tuần X trở đi" gần nhất (scope 'from'), rồi thay đổi "chỉ tuần này" (scope 'week').
+ * Các tuần trước đó giữ nguyên giờ cũ.
+ */
+function effSlot_(b, week, ovs) {
+  if (!b) return b;
+  const id = String(b.slotId);
+  const out = Object.assign({}, b, { day: String(b.day).toUpperCase(), start: hhmm_(b.start), end: hhmm_(b.end), moved: '' });
+  const mine = ovs.filter(o => String(o.slotId) === id && o.weekStart && o.weekStart <= week);
+  const from = mine.filter(o => o.scope === 'from').sort((x, y) => (x.weekStart < y.weekStart ? 1 : -1))[0];
+  const wk = mine.filter(o => o.scope === 'week' && o.weekStart === week).pop();
+  const apply = o => { out.day = String(o.day).toUpperCase(); out.start = hhmm_(o.start); out.end = hhmm_(o.end); };
+  if (from) { apply(from); out.moved = 'from'; }
+  if (wk) {
+    out.usual = { day: out.day, start: out.start, end: out.end };
+    apply(wk); out.moved = 'week';
+  }
+  return out;
+}
+
+function overrides_() {
+  return rows_('SlotOverrides');
+}
+
+function slotAt_(week, id) {
+  return effSlot_(slotById_(id), week, overrides_());
 }
 
 function regById_(id) {

@@ -51,7 +51,7 @@ window.MockApi = (function () {
     return db;
   }
 
-  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || seed(); } catch (e) { return seed(); } };
+  const load = () => { let db; try { db = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch (e) { db = seed(); } db.overrides = db.overrides || []; return db; };
   const save = db => localStorage.setItem(KEY, JSON.stringify(db));
 
   function userFrom(db, token) {
@@ -60,6 +60,20 @@ window.MockApi = (function () {
     if (!m) throw new Error('Invalid session');
     return { email: m.email, name: m.name, team: m.team, role: m.role };
   }
+
+  // Giờ thực tế của 1 buổi trong 1 tuần – giống effSlot_ trong Code.gs
+  function effSlot(db, b, week) {
+    if (!b) return b;
+    const out = Object.assign({}, b, { moved: '' });
+    const mine = db.overrides.filter(o => o.slotId === b.slotId && o.weekStart <= week);
+    const from = mine.filter(o => o.scope === 'from').sort((x, y) => (x.weekStart < y.weekStart ? 1 : -1))[0];
+    const wk = mine.filter(o => o.scope === 'week' && o.weekStart === week).pop();
+    const apply = o => { out.day = o.day; out.start = o.start; out.end = o.end; };
+    if (from) { apply(from); out.moved = 'from'; }
+    if (wk) { out.usual = { day: out.day, start: out.start, end: out.end }; apply(wk); out.moved = 'week'; }
+    return out;
+  }
+  const slotAt = (db, w, id) => effSlot(db, db.slots.find(s => s.slotId === id), w);
 
   const active = (db, w, id) => db.registrations.filter(r => r.weekStart === w && r.slotId === id && (r.status === 'pending' || r.status === 'approved'));
 
@@ -72,7 +86,7 @@ window.MockApi = (function () {
       config: { MIN_PER_WEEK, REG_OPEN_WEEKS_AHEAD: AHEAD, AUTO_APPROVE: false },
       memberCount: db.members.length,
       members: admin ? db.members.map(m => ({ email: m.email, name: m.name, team: m.team })) : [],
-      slots: db.slots.map(s => Object.assign({}, s)),
+      slots: db.slots.map(s => effSlot(db, s, week)),
       registrations: regs,
       attendance: db.attendance.filter(a => a.weekStart === week).map(a => Object.assign({}, a)),
     };
@@ -97,7 +111,8 @@ window.MockApi = (function () {
 
   function review(db, month) {
     const slots = Object.fromEntries(db.slots.map(s => [s.slotId, s]));
-    const inMonth = (w, id) => slots[id] && slotDate(w, slots[id].day).slice(0, 7) === month;
+    const at = (w, id) => effSlot(db, slots[id], w);
+    const inMonth = (w, id) => slots[id] && slotDate(w, at(w, id).day).slice(0, 7) === month;
     const regs = db.registrations.filter(r => r.status !== 'cancelled' && r.status !== 'rejected' && inMonth(r.weekStart, r.slotId));
     const att = db.attendance.filter(a => String(a.date).slice(0, 7) === month && a.present);
     const weeks = [];
@@ -105,14 +120,14 @@ window.MockApi = (function () {
     const today = vnNow().slice(0, 10);
     let allCount = 0;
     for (let w = mondayOf(month + '-01'), i = 0; i < 6; i++, w = addDays(w, 7)) {
-      db.slots.filter(s => s.type === 'all').forEach(s => { const d = slotDate(w, s.day); if (d.slice(0, 7) === month && d <= today) allCount++; });
+      db.slots.filter(s => s.type === 'all').forEach(b => { const d = slotDate(w, effSlot(db, b, w).day); if (d.slice(0, 7) === month && d <= today) allCount++; });
     }
     const saved = Object.fromEntries(db.reviews.filter(r => r.month === month).map(r => [r.email, r]));
     return db.members.map(m => {
       const mine = regs.filter(r => r.email === m.email);
       const approved = mine.filter(r => r.status === 'approved');
       const attended = att.filter(a => a.email === m.email).length;
-      const done = mine.filter(r => slotDate(r.weekStart, slots[r.slotId].day) + 'T' + slots[r.slotId].end <= vnNow());
+      const done = mine.filter(r => { const sl = at(r.weekStart, r.slotId); return slotDate(r.weekStart, sl.day) + 'T' + sl.end <= vnNow(); });
       const expected = done.length + allCount;
       const s = saved[m.email] || {};
       return {
@@ -135,7 +150,7 @@ window.MockApi = (function () {
     register(db, p, u) {
       const w = mondayOf(p.weekStart);
       if (w > addDays(mondayOf(vnNow().slice(0, 10)), 7 * AHEAD)) throw new Error('Registration for this week is not open yet');
-      const slot = db.slots.find(s => s.slotId === p.slotId);
+      const slot = slotAt(db, w, p.slotId);
       if (!slot || slot.type === 'all') throw new Error('You cannot sign up for this session');
       assertOpen(w, slot);
       const regs = active(db, w, slot.slotId);
@@ -157,22 +172,47 @@ window.MockApi = (function () {
       if (!r || (r.email !== u.email && u.role !== 'admin')) throw new Error('Not allowed');
       if (r.status === 'approved' && u.role !== 'admin') throw new Error('This sign-up is approved and locked – ask an admin to change it');
       if (u.role !== 'admin' && r.weekStart <= mondayOf(vnNow().slice(0, 10))) throw new Error('This week has started – the schedule is locked');
-      if (u.role !== 'admin') assertOpen(r.weekStart, db.slots.find(s => s.slotId === r.slotId));
+      if (u.role !== 'admin') assertOpen(r.weekStart, slotAt(db, r.weekStart, r.slotId));
       r.status = 'cancelled';
       return { week: weekData(db, r.weekStart, u), warnings: [], message: 'Sign-up cancelled' };
     },
     approve(db, p, u) { return setStatus(db, p, u, 'approved'); },
     reject(db, p, u) { return setStatus(db, p, u, 'rejected'); },
     importAttendance(db, p, u) {
-      const w = mondayOf(p.weekStart), s = db.slots.find(x => x.slotId === p.slotId);
+      const w = mondayOf(p.weekStart), s = slotAt(db, w, p.slotId);
       let n = 0;
       (p.records || []).forEach(r => { if (upsertAtt(db, w, s, r.email, r.minutes, 'csv')) n++; });
       return { week: weekData(db, w, u), warnings: [], message: 'Imported ' + n + ' members from the file' };
     },
     setAttendance(db, p, u) {
       const w = mondayOf(p.weekStart);
-      upsertAtt(db, w, db.slots.find(x => x.slotId === p.slotId), p.email, null, 'manual', !!p.present);
+      upsertAtt(db, w, slotAt(db, w, p.slotId), p.email, null, 'manual', !!p.present);
       return { week: weekData(db, w, u), warnings: [] };
+    },
+    moveSlot(db, p, u) {
+      const w = mondayOf(p.weekStart);
+      const base = db.slots.find(s => s.slotId === p.slotId);
+      if (!base) throw new Error('Session not found');
+      const cur = effSlot(db, base, w);
+      if (slotDate(w, cur.day) + 'T' + cur.start <= vnNow()) throw new Error('This session has already started – its time can no longer be changed');
+      const sameWeek = o => o.slotId === base.slotId && o.scope === 'week' && o.weekStart === w;
+      if (p.reset) {
+        db.overrides = db.overrides.filter(o => !sameWeek(o));
+      } else {
+        const day = String(p.day || '').toUpperCase(), start = p.start, end = p.end, scope = p.scope === 'from' ? 'from' : 'week';
+        if (!DAYS.includes(day)) throw new Error('Invalid day');
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(start) || !/^([01]\d|2[0-3]):[0-5]\d$|^24:00$/.test(end)) throw new Error('Invalid time (use HH:mm)');
+        if (end <= start) throw new Error('The end time must be after the start time');
+        if (slotDate(w, day) + 'T' + start <= vnNow()) throw new Error('The new time is already in the past');
+        if (day === cur.day && start === cur.start && end === cur.end) throw new Error('The time did not change');
+        db.overrides = db.overrides.filter(o => !(scope === 'from' ? (o.slotId === base.slotId && o.weekStart >= w) : sameWeek(o)));
+        const usual = effSlot(db, base, w);
+        if (scope === 'from' || usual.day !== day || usual.start !== start || usual.end !== end) {
+          db.overrides.push({ weekStart: w, slotId: base.slotId, scope, day, start, end, updatedBy: u.email });
+        }
+      }
+      const next = effSlot(db, base, w);
+      return { week: weekData(db, w, u), warnings: [], message: 'Moved ' + base.label + ' to ' + next.day + ' ' + next.start + '–' + next.end };
     },
     monthlyReport: (db, p) => ({ month: p.month, rows: review(db, p.month) }),
     saveReview(db, p, u) {
@@ -194,7 +234,7 @@ window.MockApi = (function () {
     return { week: weekData(db, p.weekStart, u), warnings: [], message: (status === 'approved' ? 'Approved ' : 'Rejected ') + ids.length + ' sign-up(s)' };
   }
 
-  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview'];
+  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot'];
 
   async function call(action, payload, token) {
     await new Promise(r => setTimeout(r, 150));

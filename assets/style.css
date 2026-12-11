@@ -340,3 +340,25 @@ label.btn { margin: 0; color: var(--ink); font-size: 14px; }
   .grid2, .stats { grid-template-columns: 1fr; }
   .work b { font-size: 16px; }
 }
+
+/* ---------- drag & drop sessions (tutor / admin) ---------- */
+.drag-hint { margin: 0 0 8px; }
+.slot.drag { cursor: grab; touch-action: none; }
+.slot .rz { position: absolute; left: 0; right: 0; bottom: 0; height: 8px; cursor: ns-resize; }
+.slot .rz::after { content: ''; position: absolute; left: 50%; bottom: 2px; width: 18px; margin-left: -9px; height: 3px; border-radius: 2px; background: currentColor; opacity: .3; }
+.slot.drag:hover .rz::after { opacity: .6; }
+.slot.dragging { cursor: grabbing; z-index: 20; opacity: .92; transform: none; transition: none; box-shadow: 0 10px 24px rgba(16, 24, 40, .28); outline: 2px dashed currentColor; outline-offset: 1px; }
+body.dragging, body.dragging * { user-select: none; -webkit-user-select: none; }
+body.dragging { cursor: grabbing; }
+.s-moved { font-size: 11px; }
+.moved-note { margin: 2px 0 0; color: #8a5a00; }
+.time-edit summary { cursor: pointer; list-style: none; }
+.time-edit summary::-webkit-details-marker { display: none; }
+.time-edit .tm-row { margin-top: 12px; }
+.time-edit input[type=time] { width: 120px; }
+.move-ft { display: flex; align-items: center; gap: 12px; background: #f7f9fc; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 6px 0 12px; }
+.move-ft > div { flex: 1; }
+.move-ft small { display: block; color: var(--muted); font-size: 12px; }
+.move-ft .to b { color: var(--brand); }
+.move-ft .arrow { font-size: 22px; color: var(--muted); }
+.move-btns { margin-top: 14px; }

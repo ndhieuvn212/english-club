@@ -84,8 +84,20 @@ Sự kiện được gửi (sửa ở `Config` → `TEAMS_NOTIFY`, cách nhau b�
 | `register` | Có người đăng ký buổi (kèm chủ đề, trạng thái, số chỗ, báo FULL khi đầy) |
 | `cancel` | Có người huỷ (hoặc admin huỷ hộ), kèm số chỗ còn trống |
 | `approve` / `reject` | Admin duyệt / từ chối, kèm danh sách người |
+| `move` | Tutor/admin đổi ngày/giờ một buổi (giờ cũ → giờ mới, ai đã đăng ký). Sheet cũ: thêm `,move` vào `TEAMS_NOTIFY` |
 
 Để trống `TEAMS_WEBHOOK_URL` thì tắt hoàn toàn. Nếu Teams lỗi, đăng ký vẫn thành công (lỗi chỉ ghi vào log của Apps Script).
+
+---
+
+### Đổi giờ buổi học (tutor / admin)
+
+- Ở tab **Calendar**, tutor/admin **kéo một buổi** sang ngày/giờ khác (bước 15 phút), hoặc **kéo mép dưới** để đổi giờ kết thúc. Thả ra sẽ hỏi:
+  - **Only this week**: chỉ đổi tuần đang xem, các tuần sau vẫn theo giờ thường lệ. Buổi bị đổi có dấu 🕒, và trong buổi có nút **Back to usual time** để quay lại giờ cũ.
+  - **This & following weeks**: đổi từ tuần đang xem trở đi.
+- Trên điện thoại (không có lưới lịch): mở buổi → **🕒 Change day & time**.
+- Các tuần đã qua **không bao giờ bị đổi**, nên báo cáo tháng vẫn đúng. Người đã đăng ký vẫn giữ chỗ. Không đổi được buổi đã bắt đầu, hoặc đổi sang giờ đã qua.
+- Dữ liệu lưu ở sheet `SlotOverrides` (tự tạo). Sheet `Slots` vẫn là giờ gốc. Xoá một dòng trong `SlotOverrides` là bỏ thay đổi đó.
 
 ---
 

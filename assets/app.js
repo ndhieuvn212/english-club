@@ -31,6 +31,7 @@
     tab: 'calendar',
     data: null,
     modal: null,
+    move: null, // pending time change from drag & drop: { slotId, day, start, end }
     attSlot: null,
     month: vnNow().slice(0, 7),
     review: null,
@@ -129,7 +130,7 @@
     const app = $('#app');
     if (!S.token) { app.innerHTML = loginView(); $('#modal-root').innerHTML = ''; return; }
     app.innerHTML = headerView() + (S.data ? (tabsView() + weekBar() + (S.tab === 'admin' && isAdmin() ? adminView() : calendarView())) : '<div class="card loading">Loading…</div>');
-    $('#modal-root').innerHTML = S.modal && S.data ? modalView() : '';
+    $('#modal-root').innerHTML = !S.data ? '' : S.move ? moveView() : S.modal ? modalView() : '';
   }
 
   function loginView() {
@@ -239,6 +240,7 @@
     return `
     ${myPanel()}
     <section class="card cal-card">
+      ${isAdmin() ? '<p class="muted small drag-hint">✋ Tutors &amp; admins: drag a session to move it, or drag its bottom edge to change the end time.</p>' : ''}
       <div class="legend">
         <span><i class="sw empty"></i>Empty</span>
         <span><i class="sw low"></i>Few people</span>
@@ -252,7 +254,7 @@
           <div class="cal-head"><div></div>${heads}</div>
           <div class="cal-body" style="height:${hours * ROW}px">
             <div class="times">${times}</div>
-            <div class="cols" style="--row:${ROW}px">${work}${cols}</div>
+            <div class="cols" style="--row:${ROW}px" data-h0="${H0}" data-h1="${H1}">${work}${cols}</div>
           </div>
         </div>
       </div>
@@ -353,25 +355,33 @@
     </section>`;
   }
 
+  function movedBadge(s) {
+    if (!s.moved) return '';
+    const t = s.moved === 'week' && s.usual ? `Moved this week only – usual time ${s.usual.day} ${s.usual.start}–${s.usual.end}` : 'Time changed from this week on';
+    return `<span class="s-moved" title="${esc(t)}">🕒</span>`;
+  }
+
   function slotBlock(s, H0) {
     const top = (toMin(s.start) - H0 * 60) / 60 * ROW;
     const h = (toMin(s.end) - toMin(s.start)) / 60 * ROW;
     const past = isPast(s);
     const style = `top:${top + 2}px;height:${h - 4}px`;
+    const drag = isAdmin() && !past ? 'drag' : '';
+    const rz = drag ? '<span class="rz" aria-hidden="true"></span>' : '';
     if (s.type === 'all') {
-      return `<button class="slot all ${past ? 'past' : ''}" style="${style}" data-act="open" data-slot="${s.slotId}">
-        <span class="s-title">${esc(s.label)}</span><span class="s-time">${s.start}–${s.end}</span>
-        <span class="s-count">Everyone · ${S.data.memberCount}</span></button>`;
+      return `<button class="slot all ${past ? 'past' : ''} ${drag}" style="${style}" data-act="open" data-slot="${s.slotId}">
+        <span class="s-title">${esc(s.label)}${movedBadge(s)}</span><span class="s-time">${s.start}–${s.end}</span>
+        <span class="s-count">Everyone · ${S.data.memberCount}</span>${rz}</button>`;
     }
     const n = activeRegs(s.slotId).length, cap = s.capacity;
     const lv = level(n, cap);
     const mine = myReg(s.slotId);
     const dots = cap <= 8 ? Array.from({ length: cap }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('') : '';
-    return `<button class="slot ${lv} ${mine ? 'mine' : ''} ${past ? 'past' : ''}" style="${style}" data-act="open" data-slot="${s.slotId}"
+    return `<button class="slot ${lv} ${mine ? 'mine' : ''} ${past ? 'past' : ''} ${drag}" style="${style}" data-act="open" data-slot="${s.slotId}"
         title="${esc(s.label)} · ${n}/${cap} registered">
-      <span class="s-title">${esc(s.label)}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : '✓'}</span>` : ''}</span>
+      <span class="s-title">${esc(s.label)}${movedBadge(s)}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : '✓'}</span>` : ''}</span>
       <span class="s-time">${s.start}–${s.end}</span>
-      <span class="s-count"><span class="dots">${dots}</span>${n}/${cap}${n >= cap ? ' · Full' : ''}</span>
+      <span class="s-count"><span class="dots">${dots}</span>${n}/${cap}${n >= cap ? ' · Full' : ''}</span>${rz}
     </button>`;
   }
 
@@ -386,12 +396,14 @@
         <div>
           <h2>${esc(s.label)} ${s.type === 'all' ? '<span class="pill allp">All Members</span>' : ''}</h2>
           <p class="muted">${DAY_LONG[s.day]} ${dm(date)}/${date.slice(0, 4)} · ${s.start}–${s.end} (GMT+7)</p>
+          ${s.moved === 'week' && s.usual ? `<p class="small moved-note">🕒 Moved this week only – usual time ${DAY_LONG[s.usual.day]} ${s.usual.start}–${s.usual.end}</p>` : s.moved ? '<p class="small moved-note">🕒 New time from this week on</p>' : ''}
         </div>
         <button class="btn icon" data-act="close" aria-label="Close">×</button>
       </header>`;
     if (s.type === 'all') {
       return wrapModal(`${head}
-        <p>A shared session for all ${S.data.memberCount} members – no sign-up needed, everyone joins.</p>`);
+        <p>A shared session for all ${S.data.memberCount} members – no sign-up needed, everyone joins.</p>
+        ${timeEditor(s, past)}`);
     }
     const regs = S.data.registrations.filter(r => r.slotId === s.slotId);
     const active = regs.filter(r => r.status === 'pending' || r.status === 'approved');
@@ -444,7 +456,52 @@
       <h4>Members & topics</h4>
       <ul class="people">${people}</ul>
       ${isAdmin() && !weekStarted() && regs.some(r => r.status === 'pending') ? `<div class="admin-row"><button class="btn ok" data-act="approve-slot" data-slot="${s.slotId}">Approve &amp; lock all</button></div>` : ''}
-      ${me}`);
+      ${me}
+      ${timeEditor(s, past)}`);
+  }
+
+  /* Tutor/admin: change a session's day & time (same as drag & drop, also works on mobile) */
+  function timeEditor(s, past) {
+    if (!isAdmin() || past) return '';
+    return `
+      <details class="me-box time-edit">
+        <summary><b>🕒 Change day &amp; time</b> <span class="muted small">(tutor / admin)</span></summary>
+        <div class="row tm-row">
+          <select id="mv-day">${DAYS.map((d, i) => `<option value="${d}" ${d === s.day ? 'selected' : ''}>${DAY_LONG[d]} ${dm(addDays(S.data.weekStart, i))}</option>`).join('')}</select>
+          <input id="mv-start" type="time" step="300" value="${s.start}"> – <input id="mv-end" type="time" step="300" value="${s.end}">
+        </div>
+        <div class="row">
+          <button class="btn primary sm" data-act="move-save" data-slot="${s.slotId}" data-scope="week">Only this week</button>
+          <button class="btn sm" data-act="move-save" data-slot="${s.slotId}" data-scope="from">This &amp; following weeks</button>
+          ${s.moved === 'week' ? `<button class="btn ghost sm" data-act="move-reset" data-slot="${s.slotId}">Back to usual time</button>` : ''}
+        </div>
+        <p class="muted small">Members keep their sign-ups. Past weeks are not changed.</p>
+      </details>`;
+  }
+
+  /* Confirm dialog after a drag & drop */
+  function moveView() {
+    const m = S.move, s = slotById(m.slotId);
+    if (!s) return '';
+    const fmt = (day, a, b) => `${DAY_LONG[day]} ${dm(addDays(S.data.weekStart, DAYS.indexOf(day)))} · ${a}–${b}`;
+    const people = s.type === 'all' ? [] : activeRegs(s.slotId).map(r => r.name);
+    return wrapModal(`
+      <header>
+        <div><h2>Move ${esc(s.label)}?</h2><p class="muted">Week ${dm(S.data.weekStart)} – ${dm(addDays(S.data.weekStart, 6))}</p></div>
+        <button class="btn icon" data-act="close" aria-label="Close">×</button>
+      </header>
+      <div class="move-ft">
+        <div><small>From</small><b>${fmt(s.day, s.start, s.end)}</b></div>
+        <span class="arrow">→</span>
+        <div class="to"><small>To</small><b>${fmt(m.day, m.start, m.end)}</b></div>
+      </div>
+      ${s.type === 'all' ? '' : `<p class="small">${people.length ? `<b>${people.length}</b> signed up (${people.map(esc).join(', ')}) – they keep their spot.` : 'Nobody has signed up yet.'}</p>`}
+      <div class="row move-btns">
+        <button class="btn primary" data-act="move-confirm" data-scope="week">Only this week</button>
+        <button class="btn" data-act="move-confirm" data-scope="from">This &amp; following weeks</button>
+        <button class="btn ghost" data-act="close">Cancel</button>
+      </div>
+      <p class="muted small">Past weeks are never changed. The Teams group chat gets a notice (if set up).</p>`);
   }
 
   const wrapModal = inner => `<div class="modal-bg" data-act="close-bg"><div class="modal" role="dialog" aria-modal="true">${inner}</div></div>`;
@@ -614,8 +671,20 @@
     week: el => { S.week = addDays(S.week, 7 * Number(el.dataset.d)); loadWeek(); },
     thisweek: () => { S.week = mondayOf(nowStr().slice(0, 10)); loadWeek(); },
     open: el => { S.modal = el.dataset.slot; render(); },
-    close: () => { S.modal = null; render(); },
-    'close-bg': (el, e) => { if (e.target === el) { S.modal = null; render(); } },
+    close: () => { if (S.move) S.move = null; else S.modal = null; render(); },
+    'close-bg': (el, e) => { if (e.target === el) { if (S.move) S.move = null; else S.modal = null; render(); } },
+    'move-confirm': async el => {
+      const m = S.move;
+      const r = await mutate('moveSlot', { slotId: m.slotId, day: m.day, start: m.start, end: m.end, scope: el.dataset.scope });
+      if (r) { S.move = null; render(); }
+    },
+    'move-save': el => {
+      const day = ($('#mv-day') || {}).value, start = ($('#mv-start') || {}).value, end = ($('#mv-end') || {}).value;
+      if (!start || !end) return toast('Please enter a start and end time', 'warn');
+      if (end <= start) return toast('The end time must be after the start time', 'warn');
+      mutate('moveSlot', { slotId: el.dataset.slot, day, start, end, scope: el.dataset.scope });
+    },
+    'move-reset': el => mutate('moveSlot', { slotId: el.dataset.slot, reset: true }),
     idea: el => { const t = $('#topic'); if (t) { t.value = el.textContent; t.focus(); } },
     register: el => mutate('register', { slotId: el.dataset.slot, topic: ($('#topic') || {}).value || '' }),
     'save-topic': el => mutate('updateTopic', { id: el.dataset.id, topic: ($('#topic') || {}).value || '' }),
@@ -674,7 +743,87 @@
     if (el.dataset && el.dataset.f && S.review) S.review.rows[Number(el.dataset.i)][el.dataset.f] = el.value;
   });
 
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.modal) { S.modal = null; render(); } });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (drag) { cancelDrag(); return; }
+    if (S.move) { S.move = null; render(); } else if (S.modal) { S.modal = null; render(); }
+  });
+
+  /* ---------- drag & drop (tutor / admin) ---------- */
+  const SNAP = 15; // minutes
+  let drag = null, eatClick = false;
+  const fromMin = m => pad(Math.floor(m / 60)) + ':' + pad(m % 60);
+
+  function cancelDrag() {
+    if (!drag) return;
+    drag = null;
+    document.body.classList.remove('dragging');
+    render();
+  }
+
+  document.addEventListener('pointerdown', e => {
+    const el = e.target.closest('.slot.drag');
+    if (!el || S.busy || e.button !== 0) return;
+    const s = slotById(el.dataset.slot), cols = el.closest('.cols');
+    if (!s || !cols) return;
+    drag = {
+      el, s, cols, id: e.pointerId, x0: e.clientX, y0: e.clientY, started: false,
+      mode: e.target.closest('.rz') ? 'resize' : 'move',
+      h0: Number(cols.dataset.h0), h1: Number(cols.dataset.h1),
+      start: toMin(s.start), end: toMin(s.end), day: s.day,
+    };
+    drag.out = { day: s.day, start: drag.start, end: drag.end };
+  });
+
+  document.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
+    if (!drag.started) {
+      if (Math.hypot(dx, dy) < 5) return;
+      drag.started = true;
+      drag.el.classList.add('dragging');
+      document.body.classList.add('dragging');
+      try { drag.el.setPointerCapture(drag.id); } catch (_) { /* ignore */ }
+    }
+    e.preventDefault();
+    const dm_ = Math.round(dy / ROW * 60 / SNAP) * SNAP;
+    const lo = drag.h0 * 60, hi = drag.h1 * 60, dur = drag.end - drag.start;
+    const o = drag.out;
+    if (drag.mode === 'move') {
+      o.start = Math.max(lo, Math.min(hi - dur, drag.start + dm_));
+      o.end = o.start + dur;
+      const cols = [...drag.cols.querySelectorAll('.dc')];
+      const i = cols.findIndex(c => { const r = c.getBoundingClientRect(); return e.clientX >= r.left && e.clientX < r.right; });
+      if (i >= 0) { o.day = DAYS[i]; if (drag.el.parentElement !== cols[i]) cols[i].appendChild(drag.el); }
+    } else {
+      o.end = Math.max(drag.start + SNAP, Math.min(hi, drag.end + dm_));
+    }
+    drag.el.style.top = ((o.start - lo) / 60 * ROW + 2) + 'px';
+    drag.el.style.height = ((o.end - o.start) / 60 * ROW - 4) + 'px';
+    const t = drag.el.querySelector('.s-time');
+    if (t) t.textContent = (o.day !== drag.day ? o.day + ' ' : '') + fromMin(o.start) + '–' + fromMin(o.end);
+  });
+
+  function endDrag(e) {
+    if (!drag || (e && e.pointerId !== drag.id)) return;
+    const d = drag;
+    drag = null;
+    document.body.classList.remove('dragging');
+    if (!d.started) return; // plain click → opens the session as before
+    eatClick = true; setTimeout(() => { eatClick = false; }, 0);
+    const o = d.out;
+    const changed = o.day !== d.day || o.start !== d.start || o.end !== d.end;
+    if (e && e.type === 'pointerup' && changed) {
+      const startStr = fromMin(o.start);
+      if (addDays(S.data.weekStart, DAYS.indexOf(o.day)) + 'T' + startStr <= nowStr()) { toast('The new time is already in the past', 'warn'); render(); return; }
+      S.move = { slotId: d.s.slotId, day: o.day, start: startStr, end: fromMin(o.end) };
+    }
+    render();
+  }
+  document.addEventListener('pointerup', endDrag);
+  document.addEventListener('pointercancel', endDrag);
+  // a drag must not also open the session
+  document.addEventListener('click', e => { if (eatClick) { e.stopPropagation(); e.preventDefault(); eatClick = false; } }, true);
 
   document.addEventListener('submit', async e => {
     if (e.target.id !== 'login-form') return;
