@@ -51,7 +51,7 @@ Reset dữ liệu demo: mở DevTools console → `MockApi.reset(); location.rel
    |---|---|
    | `Config` | `MIN_PER_WEEK` (2), `AUTO_APPROVE` (false), `ATTEND_MIN_MINUTES` (20), `REG_OPEN_WEEKS_AHEAD` (1) |
    | `Slots` | 10 buổi small group + 1 buổi All Members như lịch gốc. Sửa giờ / sức chứa (`capacity`) / tắt buổi (`active`) trực tiếp ở đây |
-   | `Members` | `email, name, team, role (admin/member), active` – **thêm 14 thành viên vào đây**. Cột `name` dùng để đăng nhập (mật khẩu = tên), nên tên không được trùng. Sửa tên admin cho đúng người |
+   | `Members` | `email, name, team, role (admin/member/tutor), active` – **thêm 14 thành viên vào đây**. Cột `name` dùng để đăng nhập (mật khẩu = tên), nên tên không được trùng. Sửa tên admin cho đúng người |
    | `Registrations` | Mỗi lượt đăng ký: tuần, buổi, chủ đề, trạng thái `pending/approved/rejected/cancelled` |
    | `Attendance` | Điểm danh: số phút, có mặt, nguồn (`csv/manual`) |
    | `MonthlyReview` | Báo cáo + điểm/nhận xét cuối tháng |
@@ -106,4 +106,4 @@ Muốn bỏ bước duyệt: đặt `AUTO_APPROVE = true` trong sheet `Config` (
 ## Bảo mật – lưu ý
 
 - Đăng nhập bằng tên (mật khẩu = tên, không phân biệt hoa/thường, có dấu/không dấu); token ký HMAC, hạn 30 ngày. Ai biết tên người khác cũng đăng nhập thay được – chấp nhận cho nhóm nội bộ; sau này có thể đổi sang đăng nhập Microsoft.
-- Chỉ `role = admin` mới gọi được các thao tác duyệt / điểm danh / đánh giá.
+- Chỉ `role = admin` hoặc `tutor` mới gọi được các thao tác duyệt / điểm danh / đánh giá. `tutor` có quyền admin nhưng không tính là thành viên (không vào sĩ số, danh sách, đánh giá tháng).

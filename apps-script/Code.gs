@@ -390,7 +390,7 @@ function verifyToken_(token) {
 }
 
 function publicUser_(m) {
-  return { email: lc_(m.email), name: m.name, team: m.team || '', role: m.role === 'admin' ? 'admin' : 'member' };
+  return { email: lc_(m.email), name: m.name, team: m.team || '', role: (lc_(m.role) === 'admin' || lc_(m.role) === 'tutor') ? 'admin' : 'member' };
 }
 
 /* =============================================================
@@ -490,7 +490,7 @@ function member_(email) {
 }
 
 function activeMembers_() {
-  return rows_('Members').filter(m => m.email && isActive_(m));
+  return rows_('Members').filter(m => m.email && isActive_(m) && lc_(m.role) !== 'tutor');
 }
 
 function slotById_(id) {
