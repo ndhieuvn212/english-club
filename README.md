@@ -151,3 +151,7 @@ Muốn khoá ngay khi đăng ký: đặt `AUTO_APPROVE = true` trong sheet `Conf
 ### Bỏ bớt buổi (tutor / admin)
 
 Mở 1 buổi trên lịch → **🗑 Remove this session** → chọn **Only this week** hoặc **This & following weeks**. Các đăng ký của buổi đó trong những tuần bị bỏ sẽ tự huỷ; các tuần đã qua không đổi. Buổi đã bỏ hiện ở tab **Admin → Removed sessions this week**, bấm **Restore** để mở lại. Dữ liệu lưu ở sheet `SlotOverrides` (cột `off = TRUE`).
+
+### Gửi Monthly review lên Teams
+
+Tab **Admin → Monthly review** → **Generate report** → chấm điểm → **📤 Send to Teams**. Điểm đang sửa được lưu trước, rồi bảng tổng kết (xếp theo số buổi có mặt, % chuyên cần, số tuần đủ buổi, điểm) được gửi lên channel. Tick **Include comments** nếu muốn gửi kèm nhận xét. Cần có `TEAMS_WEBHOOK_URL` trong sheet `Config` (xem mục "Thông báo lên Teams channel").

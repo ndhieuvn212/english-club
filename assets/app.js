@@ -685,9 +685,10 @@
         <div class="row">
           <input type="month" value="${S.month}" data-act="month">
           <button class="btn" data-act="load-review">Generate report</button>
-          ${rv ? '<button class="btn ghost" data-act="export-review">Export CSV</button><button class="btn primary" data-act="save-review">Save review</button>' : ''}
+          ${rv ? '<button class="btn ghost" data-act="export-review">Export CSV</button><button class="btn primary" data-act="save-review">Save review</button><button class="btn ok" data-act="send-review">📤 Send to Teams</button>' : ''}
         </div>
       </div>
+      ${rv ? `<label class="small muted send-opt"><input type="checkbox" id="rv-comments"> Include comments when sending to Teams</label>` : ''}
       ${rv ? `<div class="table-wrap"><table class="review">
         <thead><tr><th>Member</th><th>Signed up</th><th>Locked</th><th>Attended</th><th>Attendance</th><th>Weeks ≥${S.data.config.MIN_PER_WEEK}</th><th>Score</th><th>Comment</th></tr></thead>
         <tbody>${rows}</tbody></table></div>` : '<p class="muted">Pick a month and click “Generate report”.</p>'}
@@ -791,6 +792,15 @@
         setBusy(true);
         const r = await api('saveReview', { month: S.review.month, rows: S.review.rows.map(x => ({ email: x.email, rating: x.rating, comment: x.comment })) });
         S.review = r; toast(r.message || 'Saved', 'ok');
+      } catch (e) { handleErr(e); } finally { setBusy(false); render(); }
+    },
+    'send-review': async () => {
+      const comments = !!($('#rv-comments') || {}).checked;
+      if (!confirm(`Send the ${S.review.month} review to the Teams channel?\nIt shows each member's attendance and score${comments ? ' and comment' : ''}. Your current scores are saved first.`)) return;
+      try {
+        setBusy(true);
+        const r = await api('sendReview', { month: S.review.month, comments, rows: S.review.rows.map(x => ({ email: x.email, rating: x.rating, comment: x.comment })) });
+        S.review = r; toast(r.message || 'Sent', 'ok');
       } catch (e) { handleErr(e); } finally { setBusy(false); render(); }
     },
     'export-review': exportReview,

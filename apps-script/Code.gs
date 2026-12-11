@@ -46,7 +46,7 @@ const DEFAULT_SLOTS = [
   ['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE'],
 ];
 
-const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot'];
+const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview'];
 
 /* =============================================================
  * Setup & triggers (chạy tay trong editor)
@@ -346,7 +346,42 @@ const ACTIONS = {
       return { month: p.month, rows: buildReview_(p.month), message: 'Saved review for ' + p.month };
     });
   },
+
+  // Lưu điểm/nhận xét đang sửa rồi gửi bảng tổng kết tháng lên Teams channel.
+  sendReview(p, user) {
+    const url = String(cfg_().TEAMS_WEBHOOK_URL || '').trim();
+    if (!url) throw new Error('Teams is not set up yet – add the webhook URL as TEAMS_WEBHOOK_URL in the Config sheet');
+    const rows = withLock_(() => {
+      if (p.rows) saveReviewRows_(p.month, p.rows, user.email);
+      return buildReview_(p.month);
+    });
+    const resp = UrlFetchApp.fetch(url, {
+      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      payload: JSON.stringify({ type: 'message', attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: reviewCard_(p.month, rows, !!p.comments, user) }] }),
+    });
+    if (resp.getResponseCode() >= 300) throw new Error('Teams did not accept the message (HTTP ' + resp.getResponseCode() + ') – check TEAMS_WEBHOOK_URL');
+    return { month: p.month, rows, message: 'Sent the ' + p.month + ' review to Teams ✓' };
+  },
 };
+
+/** Adaptive card: bảng tổng kết tháng, xếp theo số buổi có mặt. */
+function reviewCard_(month, rows, withComments, user) {
+  const min = Number(cfg_().MIN_PER_WEEK || 2);
+  const list = rows.slice().sort((a, b) => b.attended - a.attended || b.attendanceRate - a.attendanceRate || String(a.name).localeCompare(String(b.name)));
+  const medal = ['🥇', '🥈', '🥉'];
+  const avg = list.length ? Math.round(list.reduce((t, r) => t + r.attendanceRate, 0) / list.length) : 0;
+  const onTarget = list.filter(r => r.attendanceRate >= 90).length;
+  const body = [
+    { type: 'TextBlock', text: '📊 English Club – Monthly review ' + month, weight: 'Bolder', size: 'Medium', wrap: true },
+    { type: 'TextBlock', text: list.length + ' members · average attendance ' + avg + '% · ' + onTarget + ' reached the 90% target', isSubtle: true, wrap: true, spacing: 'None' },
+    { type: 'FactSet', facts: list.map((r, i) => ({
+      title: (r.attended && medal[i] ? medal[i] + ' ' : (i + 1) + '. ') + r.name,
+      value: 'Attended ' + r.attended + ' · ' + r.attendanceRate + '% · weeks with ≥' + min + ': ' + r.weeksMetTarget + '/' + r.weeks + (r.rating ? ' · ⭐ ' + r.rating + '/5' : '') + (withComments && r.comment ? ' – ' + r.comment : ''),
+    })) },
+    { type: 'TextBlock', text: 'Sent by ' + user.name, isSubtle: true, size: 'Small', wrap: true },
+  ];
+  return { $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', type: 'AdaptiveCard', version: '1.4', msteams: { width: 'Full' }, body };
+}
 
 /* =============================================================
  * Week data

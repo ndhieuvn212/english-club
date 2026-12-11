@@ -371,3 +371,5 @@ body.dragging { cursor: grabbing; }
 /* ---------- Teams meeting tools (tutor / admin) ---------- */
 .meet-row p { margin: 8px 0 0; word-break: break-word; }
 a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+
+.send-opt { display: inline-flex; align-items: center; gap: 6px; margin: 4px 0 8px; }
