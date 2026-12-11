@@ -32,17 +32,16 @@ const DEFAULT_CONFIG = [
 ];
 
 const DEFAULT_SLOTS = [
-  ['S1', 'Session 1', 'MON', '08:00', '09:00', 'small', 4, 'TRUE'],
-  ['S2', 'Session 2', 'MON', '20:00', '21:00', 'small', 4, 'TRUE'],
-  ['S11', 'Session 3', 'TUE', '08:00', '09:00', 'small', 4, 'TRUE'],
-  ['S3', 'Session 4', 'TUE', '20:00', '21:00', 'small', 4, 'TRUE'],
-  ['S4', 'Session 5', 'WED', '08:00', '09:00', 'small', 4, 'TRUE'],
-  ['S12', 'Session 6', 'WED', '20:00', '21:00', 'small', 4, 'TRUE'],
-  ['S5', 'Session 7', 'THU', '20:00', '21:00', 'small', 4, 'TRUE'],
-  ['S6', 'Session 8', 'FRI', '08:00', '09:00', 'small', 4, 'TRUE'],
-  ['S8', 'Session 9', 'SAT', '10:00', '11:00', 'small', 4, 'TRUE'],
-  ['S9', 'Session 10', 'SAT', '20:00', '21:00', 'small', 4, 'TRUE'],
-  ['S10', 'Session 11', 'SUN', '20:00', '21:00', 'small', 4, 'TRUE'],
+  ['S2', 'Session 1', 'MON', '20:00', '21:00', 'small', 4, 'TRUE'],
+  ['S11', 'Session 2', 'TUE', '08:00', '09:00', 'small', 4, 'TRUE'],
+  ['S3', 'Session 3', 'TUE', '20:00', '21:00', 'small', 4, 'TRUE'],
+  ['S4', 'Session 4', 'WED', '08:00', '09:00', 'small', 4, 'TRUE'],
+  ['S12', 'Session 5', 'WED', '20:00', '21:00', 'small', 4, 'TRUE'],
+  ['S5', 'Session 6', 'THU', '20:00', '21:00', 'small', 4, 'TRUE'],
+  ['S6', 'Session 7', 'FRI', '08:00', '09:00', 'small', 4, 'TRUE'],
+  ['S8', 'Session 8', 'SAT', '10:00', '11:00', 'small', 4, 'TRUE'],
+  ['S9', 'Session 9', 'SAT', '20:00', '21:00', 'small', 4, 'TRUE'],
+  ['S10', 'Session 10', 'SUN', '20:00', '21:00', 'small', 4, 'TRUE'],
   ['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE'],
 ];
 
