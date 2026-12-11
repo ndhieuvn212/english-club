@@ -248,11 +248,81 @@
           </div>
         </div>
       </div>
+      ${agendaView()}
       <div class="stats">
         <div><small>Small Group / week</small><b>${d.slots.filter(s => s.type === 'small').length} sessions</b></div>
         <div><small>All Members / week</small><b>${d.slots.filter(s => s.type === 'all').length} session</b></div>
         <div><small>Sign-ups this week</small><b>${d.registrations.filter(r => r.status === 'pending' || r.status === 'approved').length}</b></div>
       </div>
+    </section>
+    ${rosterView()}`;
+  }
+
+  /* Mobile: list of sessions per day instead of the time grid */
+  function agendaView() {
+    const d = S.data, today = nowStr().slice(0, 10);
+    const days = DAYS.map((day, i) => {
+      const date = addDays(d.weekStart, i);
+      const slots = d.slots.filter(s => s.day === day).sort((a, b) => toMin(a.start) - toMin(b.start));
+      if (!slots.length) return '';
+      return `<div class="ag-day ${date === today ? 'today' : ''}">
+        <div class="ag-dh"><b>${DAY_LONG[day]}</b><small>${dm(date)}${date === today ? ' · Today' : ''}</small></div>
+        ${slots.map(agendaSlot).join('')}
+      </div>`;
+    }).join('');
+    return `<div class="agenda">${days}</div>`;
+  }
+
+  function agendaSlot(s) {
+    const past = isPast(s);
+    if (s.type === 'all') {
+      return `<button class="ag-slot all ${past ? 'past' : ''}" data-act="open" data-slot="${s.slotId}">
+        <span class="ag-time">${s.start}<small>${s.end}</small></span>
+        <span class="ag-main"><b>${esc(s.label)}</b><small>Everyone · ${S.data.memberCount}</small></span>
+        <span class="ag-go">›</span></button>`;
+    }
+    const n = activeRegs(s.slotId).length, cap = s.capacity;
+    const mine = myReg(s.slotId);
+    const dots = cap <= 8 ? Array.from({ length: cap }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('') : '';
+    return `<button class="ag-slot ${level(n, cap)} ${mine ? 'mine' : ''} ${past ? 'past' : ''}" data-act="open" data-slot="${s.slotId}">
+      <span class="ag-time">${s.start}<small>${s.end}</small></span>
+      <span class="ag-main"><b>${esc(s.label)}${mine ? `<span class="s-badge ${mine.status}">${mine.status === 'approved' ? '✓' : '⏳'}</span>` : ''}</b>
+        <small><span class="dots">${dots}</span>${n}/${cap}${n >= cap ? ' · Full' : ''}</small></span>
+      <span class="ag-go">›</span></button>`;
+  }
+
+  /* Everyone who signed up this week and how many small-group sessions they have */
+  function rosterView() {
+    const d = S.data, min = d.config.MIN_PER_WEEK;
+    const order = {};
+    d.slots.forEach((s, i) => { order[s.slotId] = DAYS.indexOf(s.day) * 10000 + toMin(s.start) * 10 + i; });
+    const small = new Set(d.slots.filter(s => s.type === 'small').map(s => s.slotId));
+    const by = {};
+    d.registrations
+      .filter(r => (r.status === 'pending' || r.status === 'approved') && small.has(r.slotId))
+      .forEach(r => { (by[r.email] = by[r.email] || { name: r.name, email: r.email, regs: [] }).regs.push(r); });
+    if (isAdmin()) (d.members || []).forEach(m => { by[m.email] = by[m.email] || { name: m.name, email: m.email, regs: [] }; });
+    const rows = Object.values(by).sort((a, b) => b.regs.length - a.regs.length || String(a.name).localeCompare(String(b.name), 'vi'));
+    const signed = rows.filter(r => r.regs.length).length;
+    const total = rows.reduce((t, r) => t + r.regs.length, 0);
+    const items = rows.length ? rows.map(r => {
+      const regs = r.regs.slice().sort((a, b) => order[a.slotId] - order[b.slotId]);
+      const ok = regs.length >= min;
+      const chips = regs.map(x => {
+        const s = slotById(x.slotId);
+        return `<button class="chip ${x.status} rs" data-act="open" data-slot="${s.slotId}" title="${x.status === 'approved' ? 'Approved' : 'Pending'}">${esc(s.label)} · ${s.day} ${s.start}</button>`;
+      }).join('') || '<span class="muted small">No sessions yet</span>';
+      return `<li class="${r.email === S.user.email ? 'me' : ''} ${regs.length ? '' : 'none'}">
+        <div class="rn"><b>${esc(r.name)}${r.email === S.user.email ? ' (you)' : ''}</b>
+          <span class="cnt ${ok ? 'ok' : regs.length ? 'warn' : 'zero'}">${regs.length} session${regs.length === 1 ? '' : 's'}</span></div>
+        <div class="rc">${chips}</div>
+      </li>`;
+    }).join('') : '<li class="muted">Nobody has signed up this week yet.</li>';
+    return `
+    <section class="card roster">
+      <div class="sec-head"><div><h3>Who&rsquo;s signed up this week</h3>
+        <p class="muted small">${signed} member${signed === 1 ? '' : 's'} signed up · ${total} sign-up${total === 1 ? '' : 's'} in total · target ${min} sessions/person. Click a session to see details.</p></div></div>
+      <ul class="roster-list">${items}</ul>
     </section>`;
   }
 
@@ -384,7 +454,7 @@
           <button class="btn ok" data-act="approve-all" ${pending.length ? '' : 'disabled'}>Approve all</button>
         </div>
       </div>
-      <div class="table-wrap"><table>
+      <div class="table-wrap"><table class="pend">
         <thead><tr><th><input type="checkbox" data-act="pick-all"></th><th>Session</th><th>Member</th><th>Topic</th><th>Size</th><th></th></tr></thead>
         <tbody>${pendingRows}</tbody>
       </table></div>
