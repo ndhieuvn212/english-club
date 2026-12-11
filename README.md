@@ -1,0 +1,109 @@
+# English Club – Weekly Calendar
+
+Web tĩnh (chạy trên **GitHub Pages**) để nhóm dev Việt Nam chọn buổi English mỗi tuần.
+Dữ liệu lưu trong **Google Sheet** qua **Google Apps Script**.
+
+> Kết nối Microsoft Teams (tự gửi lời mời, tự điểm danh) **chưa làm** – để giai đoạn sau.
+
+| Tính năng | Ở đâu |
+|---|---|
+| Thành viên đăng nhập bằng **tên** (mật khẩu cũng là tên), chọn **≥ 2 buổi small group/tuần** | Tab Calendar, khung "My week" báo đạt/chưa đạt |
+| Mỗi khung giờ hiện **số người đã đăng ký** và đổi màu: xanh nhạt (trống) → xanh (ít) → vàng (gần đầy) → đỏ (đầy) | Lịch tuần |
+| Khi đăng ký: thêm **chủ đề muốn thảo luận** (tuỳ chọn, có gợi ý), sửa/huỷ được | Bấm vào khung giờ |
+| Admin **Approve / Reject** từng người, cả buổi, hoặc tất cả (ghi vào Google Sheet) | Tab Admin, hoặc ngay trong popup khung giờ |
+| Danh sách thành viên **chưa đủ 2 buổi** trong tuần | Tab Admin |
+| **Điểm danh**: tick tay, hoặc nhập file CSV (vd. Attendance report tải từ Teams) | Tab Admin → Điểm danh |
+| **Đánh giá cuối tháng**: số buổi đăng ký / được duyệt / có mặt, % chuyên cần, số tuần đạt ≥ 2 buổi, điểm 1–5 + nhận xét của admin → lưu vào sheet `MonthlyReview`, xuất CSV | Tab Admin → Đánh giá cuối tháng |
+
+```
+index.html            ← trang chính
+assets/config.js      ← dán URL Apps Script vào đây
+assets/app.js         ← UI
+assets/mock.js        ← backend giả cho DEMO MODE
+assets/style.css
+apps-script/Code.gs   ← backend (dán vào Apps Script)
+apps-script/appsscript.json
+```
+
+---
+
+## 0. Xem thử ngay (Demo mode)
+
+Khi `API_URL` trong `assets/config.js` còn trống, trang chạy với dữ liệu giả lưu trong trình duyệt.
+
+```bash
+python3 -m http.server 8765
+```
+
+Mở http://localhost:8765 – đăng nhập tên `Admin` (admin) hoặc `Nguyễn Văn An` – mật khẩu giống tên.
+Reset dữ liệu demo: mở DevTools console → `MockApi.reset(); location.reload()`.
+
+---
+
+## 1. Google Sheet + Apps Script
+
+1. Tạo Google Sheet mới bằng tài khoản Google công ty (ví dụ “English Club DB”).
+2. **Extensions → Apps Script**. Xoá code mẫu, dán toàn bộ `apps-script/Code.gs`.
+3. Bật **Project Settings → Show "appsscript.json"**, rồi dán nội dung `apps-script/appsscript.json` (để timezone là `Asia/Ho_Chi_Minh`).
+4. Chọn hàm `setup` → **Run** → cấp quyền. Script sẽ tạo các sheet:
+
+   | Sheet | Nội dung |
+   |---|---|
+   | `Config` | `MIN_PER_WEEK` (2), `AUTO_APPROVE` (false), `ATTEND_MIN_MINUTES` (20), `REG_OPEN_WEEKS_AHEAD` (1) |
+   | `Slots` | 10 buổi small group + 1 buổi All Members như lịch gốc. Sửa giờ / sức chứa (`capacity`) / tắt buổi (`active`) trực tiếp ở đây |
+   | `Members` | `email, name, team, role (admin/member), active` – **thêm 14 thành viên vào đây**. Cột `name` dùng để đăng nhập (mật khẩu = tên), nên tên không được trùng. Sửa tên admin cho đúng người |
+   | `Registrations` | Mỗi lượt đăng ký: tuần, buổi, chủ đề, trạng thái `pending/approved/rejected/cancelled` |
+   | `Attendance` | Điểm danh: số phút, có mặt, nguồn (`csv/manual`) |
+   | `MonthlyReview` | Báo cáo + điểm/nhận xét cuối tháng |
+
+5. **Deploy → New deployment → Web app**
+   - Execute as: **Me**
+   - Who has access: **Anyone** (trang GitHub Pages gọi trực tiếp; mọi thao tác vẫn cần token đăng nhập)
+6. Copy URL `https://script.google.com/macros/s/.../exec` → dán vào `assets/config.js`:
+
+   ```js
+   API_URL: "https://script.google.com/macros/s/XXXX/exec",
+   ```
+
+7. (Tuỳ chọn) chạy hàm `setupTriggers` để 06:00 ngày 1 hằng tháng tự chốt số liệu tháng trước vào `MonthlyReview`.
+
+> Mỗi lần sửa `Code.gs`, phải **Deploy → Manage deployments → Edit → New version** thì URL `/exec` mới chạy code mới.
+
+---
+
+## 2. Nhập điểm danh từ file CSV
+
+Trong Teams: mở meeting đã kết thúc → **Attendance** → **Download** (.csv). Ở tab Admin → Điểm danh → chọn buổi → **Nhập file CSV**.
+App tìm email + thời lượng trong file (hỗ trợ UTF-16 của Teams); ≥ `ATTEND_MIN_MINUTES` phút = có mặt. Không có thời lượng thì tính là có mặt.
+
+---
+
+## 3. Đưa lên GitHub Pages
+
+```bash
+git init && git add . && git commit -m "English Club calendar"
+git branch -M main
+git remote add origin https://github.com/<org>/<repo>.git
+git push -u origin main
+```
+
+GitHub repo → **Settings → Pages → Build and deployment → Deploy from a branch → `main` / `(root)`**.
+Trang sẽ có ở `https://<org>.github.io/<repo>/`.
+
+> Nên để repo **private** (GitHub Enterprise/Team cho phép Pages từ repo private) hoặc ít nhất không commit dữ liệu thật – dữ liệu thật chỉ nằm trong Google Sheet.
+
+---
+
+## 4. Vận hành hằng tuần
+
+1. **Thứ 6 – Chủ nhật**: trang tự mở lịch **tuần sau**; thành viên chọn ≥ 2 buổi + chủ đề.
+2. **Đầu tuần**: admin vào tab Admin → xem danh sách *Chờ duyệt* và *Chưa đủ 2 buổi* → **Approve tất cả**. Gửi link họp cho các buổi như hiện tại (thủ công).
+3. Sau mỗi buổi: admin tick điểm danh hoặc nhập file CSV.
+4. **Cuối tháng**: tab Admin → Đánh giá cuối tháng → **Tạo báo cáo** → chấm điểm + nhận xét → **Lưu đánh giá** / **Xuất CSV**.
+
+Muốn bỏ bước duyệt: đặt `AUTO_APPROVE = true` trong sheet `Config` (đăng ký xong là được duyệt luôn).
+
+## Bảo mật – lưu ý
+
+- Đăng nhập bằng tên (mật khẩu = tên, không phân biệt hoa/thường, có dấu/không dấu); token ký HMAC, hạn 30 ngày. Ai biết tên người khác cũng đăng nhập thay được – chấp nhận cho nhóm nội bộ; sau này có thể đổi sang đăng nhập Microsoft.
+- Chỉ `role = admin` mới gọi được các thao tác duyệt / điểm danh / đánh giá.

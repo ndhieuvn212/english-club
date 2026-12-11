@@ -1,0 +1,539 @@
+/**
+ * English Club – Google Apps Script backend
+ * -------------------------------------------------------------
+ * Gắn script này vào 1 Google Sheet (Extensions → Apps Script),
+ * chạy hàm setup() 1 lần, rồi Deploy → Web app (Execute as: Me,
+ * Who has access: Anyone). Dán URL /exec vào assets/config.js.
+ *
+ * Kết nối Microsoft Teams: chưa làm (để giai đoạn sau).
+ */
+
+const TZ = 'Asia/Ho_Chi_Minh';
+const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+
+const SHEETS = {
+  Config: ['key', 'value', 'note'],
+  Slots: ['slotId', 'label', 'day', 'start', 'end', 'type', 'capacity', 'active'],
+  Members: ['email', 'name', 'team', 'role', 'active'],
+  Registrations: ['id', 'weekStart', 'slotId', 'email', 'name', 'topic', 'status', 'createdAt', 'updatedAt', 'approvedBy', 'approvedAt'],
+  Attendance: ['weekStart', 'slotId', 'date', 'email', 'name', 'minutes', 'present', 'source', 'updatedAt'],
+  MonthlyReview: ['month', 'email', 'name', 'team', 'registered', 'approved', 'attended', 'attendanceRate', 'weeksMetTarget', 'weeks', 'rating', 'comment', 'reviewedBy', 'updatedAt'],
+};
+
+const DEFAULT_CONFIG = [
+  ['MIN_PER_WEEK', '2', 'Số buổi small group tối thiểu mỗi thành viên cần chọn mỗi tuần'],
+  ['AUTO_APPROVE', 'false', 'true = đăng ký được duyệt ngay, không cần admin'],
+  ['ATTEND_MIN_MINUTES', '20', 'Số phút tối thiểu (từ file CSV điểm danh) để tính là có mặt'],
+  ['REG_OPEN_WEEKS_AHEAD', '1', 'Được đăng ký trước tối đa bao nhiêu tuần'],
+];
+
+const DEFAULT_SLOTS = [
+  ['S1', 'Session 1', 'MON', '08:00', '09:00', 'small', 4, 'TRUE'],
+  ['S2', 'Session 2', 'MON', '20:00', '21:00', 'small', 4, 'TRUE'],
+  ['S3', 'Session 3', 'TUE', '20:00', '21:00', 'small', 4, 'TRUE'],
+  ['S4', 'Session 4', 'WED', '08:00', '09:00', 'small', 4, 'TRUE'],
+  ['S5', 'Session 5', 'THU', '20:00', '21:00', 'small', 4, 'TRUE'],
+  ['S6', 'Session 6', 'FRI', '08:00', '09:00', 'small', 4, 'TRUE'],
+  ['S7', 'Session 7', 'FRI', '20:00', '21:00', 'small', 4, 'TRUE'],
+  ['S8', 'Session 8', 'SAT', '10:00', '11:00', 'small', 4, 'TRUE'],
+  ['S9', 'Session 9', 'SAT', '20:00', '21:00', 'small', 4, 'TRUE'],
+  ['S10', 'Session 10', 'SUN', '20:00', '21:00', 'small', 4, 'TRUE'],
+  ['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE'],
+];
+
+const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview'];
+
+/* =============================================================
+ * Setup & triggers (chạy tay trong editor)
+ * ============================================================= */
+
+function setup() {
+  Object.keys(SHEETS).forEach(ensureSheet_);
+  if (sheet_('Config').getLastRow() < 2) DEFAULT_CONFIG.forEach(r => sheet_('Config').appendRow(r));
+  if (sheet_('Slots').getLastRow() < 2) DEFAULT_SLOTS.forEach(r => sheet_('Slots').appendRow(r));
+  if (sheet_('Members').getLastRow() < 2) {
+    const me = Session.getActiveUser().getEmail() || 'admin@example.com';
+    sheet_('Members').appendRow([me, 'Admin', 'Dev VN', 'admin', 'TRUE']);
+  }
+  secret_();
+  Logger.log('Setup xong. Hãy thêm thành viên vào sheet Members (đăng nhập bằng cột name).');
+}
+
+/** Tạo trigger: chốt báo cáo tháng trước vào 06:00 ngày 1 hằng tháng. */
+function setupTriggers() {
+  ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('monthlyReviewJob').timeBased().onMonthDay(1).atHour(6).inTimezone(TZ).create();
+}
+
+function monthlyReviewJob() {
+  const today = todayVN_();
+  const prev = addDays_(today.slice(0, 8) + '01', -1).slice(0, 7);
+  withLock_(() => saveReviewRows_(prev, [], 'system'));
+}
+
+/* =============================================================
+ * HTTP entry points
+ * ============================================================= */
+
+function doGet() {
+  return json_({ ok: true, data: { service: 'english-club', time: nowVN_() } });
+}
+
+function doPost(e) {
+  let out;
+  try {
+    const req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    const fn = ACTIONS[req.action];
+    if (!fn) throw new Error('Unknown action: ' + req.action);
+    let user = null;
+    if (req.action !== 'login') {
+      user = verifyToken_(req.token);
+      if (ADMIN_ACTIONS.indexOf(req.action) >= 0 && user.role !== 'admin') throw new Error('Chỉ admin mới làm được thao tác này');
+    }
+    out = { ok: true, data: fn(req.payload || {}, user) };
+  } catch (err) {
+    out = { ok: false, error: String((err && err.message) || err) };
+  }
+  return json_(out);
+}
+
+function json_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* =============================================================
+ * Actions
+ * ============================================================= */
+
+const ACTIONS = {
+  // Đăng nhập: tên đăng nhập = tên trong sheet Members, mật khẩu cũng là tên đó.
+  // So khớp không phân biệt hoa/thường, có dấu/không dấu.
+  login(p) {
+    const key = nameKey_(p.name);
+    const found = rows_('Members').filter(m => m.name && isActive_(m) && nameKey_(m.name) === key);
+    if (!key || found.length !== 1 || nameKey_(p.password) !== key) {
+      Utilities.sleep(800);
+      throw new Error(found.length > 1 ? 'Có nhiều thành viên trùng tên – nhờ admin sửa tên trong sheet Members' : 'Tên hoặc mật khẩu không đúng');
+    }
+    const m = found[0];
+    return { token: makeToken_(m.email), user: publicUser_(m) };
+  },
+
+  getWeek(p, user) {
+    return weekData_(p.weekStart, user);
+  },
+
+  register(p, user) {
+    return withLock_(() => {
+      const week = validWeek_(p.weekStart);
+      const slot = slotById_(p.slotId);
+      if (!slot || !isActive_(slot)) throw new Error('Không tìm thấy buổi học');
+      if (slot.type === 'all') throw new Error('Buổi All Members tự động mời tất cả, không cần đăng ký');
+      assertOpen_(week, slot);
+      const regs = activeRegs_(week, slot.slotId);
+      if (regs.some(r => lc_(r.email) === lc_(user.email))) throw new Error('Bạn đã đăng ký buổi này rồi');
+      if (regs.length >= Number(slot.capacity)) throw new Error('Buổi này đã đủ người');
+      const auto = bool_(cfg_().AUTO_APPROVE);
+      append_('Registrations', {
+        id: Utilities.getUuid().slice(0, 8),
+        weekStart: week, slotId: slot.slotId, email: lc_(user.email), name: user.name,
+        topic: cleanTopic_(p.topic), status: auto ? 'approved' : 'pending',
+        createdAt: stamp_(), updatedAt: stamp_(),
+        approvedBy: auto ? 'auto' : '', approvedAt: auto ? stamp_() : '',
+      });
+      return { week: weekData_(week, user), warnings: [], message: auto ? 'Đã đăng ký và được duyệt' : 'Đã đăng ký – chờ admin duyệt' };
+    });
+  },
+
+  updateTopic(p, user) {
+    return withLock_(() => {
+      const r = regById_(p.id);
+      assertOwner_(r, user);
+      update_('Registrations', r, { topic: cleanTopic_(p.topic), updatedAt: stamp_() });
+      return { week: weekData_(p.weekStart || r.weekStart, user), warnings: [], message: 'Đã cập nhật chủ đề' };
+    });
+  },
+
+  cancel(p, user) {
+    return withLock_(() => {
+      const r = regById_(p.id);
+      assertOwner_(r, user);
+      if (user.role !== 'admin') assertOpen_(r.weekStart, slotById_(r.slotId));
+      update_('Registrations', r, { status: 'cancelled', updatedAt: stamp_() });
+      return { week: weekData_(p.weekStart || r.weekStart, user), warnings: [], message: 'Đã huỷ đăng ký' };
+    });
+  },
+
+  approve(p, user) {
+    return setStatus_(p, user, 'approved');
+  },
+
+  reject(p, user) {
+    return setStatus_(p, user, 'rejected');
+  },
+
+  importAttendance(p, user) {
+    return withLock_(() => {
+      const week = validWeek_(p.weekStart, true);
+      const slot = slotById_(p.slotId);
+      if (!slot) throw new Error('Không tìm thấy buổi học');
+      let n = 0;
+      (p.records || []).forEach(rec => {
+        if (upsertAttendance_(week, slot, rec.email, rec.minutes, 'csv', null)) n++;
+      });
+      return { week: weekData_(week, user), warnings: [], message: 'Đã nhập ' + n + ' thành viên từ file' };
+    });
+  },
+
+  setAttendance(p, user) {
+    return withLock_(() => {
+      const week = validWeek_(p.weekStart, true);
+      const slot = slotById_(p.slotId);
+      upsertAttendance_(week, slot, p.email, null, 'manual', !!p.present);
+      return { week: weekData_(week, user), warnings: [] };
+    });
+  },
+
+  monthlyReport(p) {
+    return { month: p.month, rows: buildReview_(p.month) };
+  },
+
+  saveReview(p, user) {
+    return withLock_(() => {
+      saveReviewRows_(p.month, p.rows || [], user.email);
+      return { month: p.month, rows: buildReview_(p.month), message: 'Đã lưu đánh giá tháng ' + p.month };
+    });
+  },
+};
+
+/* =============================================================
+ * Week data
+ * ============================================================= */
+
+function weekData_(weekStart, user) {
+  const week = weekStart ? mondayOf_(weekStart) : mondayOf_(todayVN_());
+  const isAdmin = user.role === 'admin';
+  const cfg = cfg_();
+  const slots = rows_('Slots').filter(isActive_).map(s => ({
+    slotId: String(s.slotId), label: s.label, day: String(s.day).toUpperCase(),
+    start: hhmm_(s.start), end: hhmm_(s.end), type: s.type === 'all' ? 'all' : 'small',
+    capacity: Number(s.capacity) || 4,
+  }));
+  const regs = rows_('Registrations')
+    .filter(r => r.weekStart === week && r.status !== 'cancelled')
+    .map(r => ({ id: r.id, slotId: String(r.slotId), email: lc_(r.email), name: r.name, topic: r.topic, status: r.status, createdAt: r.createdAt }));
+  const members = activeMembers_();
+  const mine = lc_(user.email);
+  const attendance = rows_('Attendance')
+    .filter(a => a.weekStart === week && (isAdmin || lc_(a.email) === mine))
+    .map(a => ({ slotId: String(a.slotId), email: lc_(a.email), name: a.name, minutes: a.minutes, present: bool_(a.present), source: a.source }));
+  return {
+    weekStart: week,
+    now: nowVN_(),
+    user: publicUser_(user),
+    config: {
+      MIN_PER_WEEK: Number(cfg.MIN_PER_WEEK || 2),
+      REG_OPEN_WEEKS_AHEAD: Number(cfg.REG_OPEN_WEEKS_AHEAD || 1),
+      AUTO_APPROVE: bool_(cfg.AUTO_APPROVE),
+    },
+    memberCount: members.length,
+    members: isAdmin ? members.map(m => ({ email: lc_(m.email), name: m.name, team: m.team })) : [],
+    slots, registrations: regs, attendance,
+  };
+}
+
+function setStatus_(p, user, status) {
+  return withLock_(() => {
+    const ids = p.ids || [];
+    rows_('Registrations').forEach(r => {
+      if (ids.indexOf(r.id) < 0 || r.status === 'cancelled' || r.status === status) return;
+      const patch = { status, updatedAt: stamp_() };
+      if (status === 'approved') { patch.approvedBy = user.email; patch.approvedAt = stamp_(); }
+      update_('Registrations', r, patch);
+    });
+    const verb = status === 'approved' ? 'duyệt' : 'từ chối';
+    return { week: weekData_(p.weekStart, user), warnings: [], message: 'Đã ' + verb + ' ' + ids.length + ' đăng ký' };
+  });
+}
+
+/* =============================================================
+ * Monthly review
+ * ============================================================= */
+
+function buildReview_(month) {
+  if (!/^\d{4}-\d{2}$/.test(month || '')) throw new Error('Tháng không hợp lệ (yyyy-MM)');
+  const min = Number(cfg_().MIN_PER_WEEK || 2);
+  const slots = {};
+  rows_('Slots').forEach(s => { slots[String(s.slotId)] = s; });
+  const inMonth = (week, slotId) => slots[slotId] && slotDate_(week, String(slots[slotId].day).toUpperCase()).slice(0, 7) === month;
+  const regs = rows_('Registrations').filter(r => r.status !== 'cancelled' && inMonth(r.weekStart, String(r.slotId)));
+  const att = rows_('Attendance').filter(a => String(a.date).slice(0, 7) === month && bool_(a.present));
+  const weeks = mondaysInMonth_(month).filter(w => w <= todayVN_());
+  const saved = {};
+  rows_('MonthlyReview').filter(r => r.month === month).forEach(r => { saved[lc_(r.email)] = r; });
+
+  return activeMembers_().map(m => {
+    const email = lc_(m.email);
+    const mine = regs.filter(r => lc_(r.email) === email && r.status !== 'rejected');
+    const approved = mine.filter(r => r.status === 'approved');
+    const attended = att.filter(a => lc_(a.email) === email).length;
+    const weeksMet = weeks.filter(w => approved.filter(r => r.weekStart === w && slots[String(r.slotId)].type !== 'all').length >= min).length;
+    const s = saved[email] || {};
+    // Chỉ tính các buổi đã diễn ra để tỉ lệ chuyên cần không bị kéo xuống bởi buổi tương lai
+    const done = approved.filter(r => { const sl = slots[String(r.slotId)]; return slotDate_(r.weekStart, String(sl.day).toUpperCase()) + 'T' + hhmm_(sl.end) <= nowVN_(); });
+    const expected = done.length + countAllSessions_(month, slots);
+    return {
+      email, name: m.name, team: m.team,
+      registered: mine.length, approved: approved.length, attended,
+      attendanceRate: expected ? Math.round(attended / expected * 100) : 0,
+      weeksMetTarget: weeksMet, weeks: weeks.length,
+      rating: s.rating || '', comment: s.comment || '',
+    };
+  });
+}
+
+function countAllSessions_(month, slots) {
+  const all = Object.keys(slots).map(k => slots[k]).filter(s => s.type === 'all' && isActive_(s));
+  let n = 0;
+  mondaysInMonth_(month, true).forEach(w => all.forEach(s => {
+    if (slotDate_(w, String(s.day).toUpperCase()).slice(0, 7) === month && slotDate_(w, String(s.day).toUpperCase()) <= todayVN_()) n++;
+  }));
+  return n;
+}
+
+function saveReviewRows_(month, edits, reviewer) {
+  const byEmail = {};
+  edits.forEach(e => { byEmail[lc_(e.email)] = e; });
+  const existing = {};
+  rows_('MonthlyReview').filter(r => r.month === month).forEach(r => { existing[lc_(r.email)] = r; });
+  buildReview_(month).forEach(row => {
+    const e = byEmail[row.email];
+    const obj = Object.assign({}, row, {
+      month,
+      rating: e ? e.rating : row.rating,
+      comment: e ? e.comment : row.comment,
+      reviewedBy: e ? reviewer : ((existing[row.email] || {}).reviewedBy || ''),
+      updatedAt: stamp_(),
+    });
+    if (existing[row.email]) update_('MonthlyReview', existing[row.email], obj);
+    else append_('MonthlyReview', obj);
+  });
+}
+
+function mondaysInMonth_(month, overlapping) {
+  const first = month + '-01';
+  let w = mondayOf_(first);
+  const out = [];
+  for (let i = 0; i < 6; i++, w = addDays_(w, 7)) {
+    const inside = w.slice(0, 7) === month;
+    const overlaps = addDays_(w, 6).slice(0, 7) >= month && w.slice(0, 7) <= month;
+    if (inside || (overlapping && overlaps)) out.push(w);
+  }
+  return out;
+}
+
+/* =============================================================
+ * Attendance
+ * ============================================================= */
+
+function upsertAttendance_(week, slot, email, minutes, source, presentOverride) {
+  const m = member_(email);
+  if (!m || !slot) return false;
+  const threshold = Number(cfg_().ATTEND_MIN_MINUTES || 20);
+  const hasMin = minutes !== null && minutes !== undefined && minutes !== '';
+  const present = presentOverride !== null && presentOverride !== undefined ? presentOverride : (!hasMin || Number(minutes) >= threshold);
+  const obj = {
+    weekStart: week, slotId: slot.slotId, date: slotDate_(week, String(slot.day).toUpperCase()),
+    email: lc_(m.email), name: m.name, minutes: hasMin ? Math.round(Number(minutes)) : '',
+    present: present ? 'TRUE' : 'FALSE', source, updatedAt: stamp_(),
+  };
+  const ex = rows_('Attendance').find(a => a.weekStart === week && String(a.slotId) === String(slot.slotId) && lc_(a.email) === lc_(m.email));
+  if (ex) {
+    if (source === 'manual') delete obj.minutes;
+    update_('Attendance', ex, obj);
+  } else {
+    append_('Attendance', obj);
+  }
+  return true;
+}
+
+/* =============================================================
+ * Auth (tên + mật khẩu = tên → signed token)
+ * ============================================================= */
+
+function secret_() {
+  const p = PropertiesService.getScriptProperties();
+  let s = p.getProperty('TOKEN_SECRET');
+  if (!s) { s = Utilities.getUuid() + Utilities.getUuid(); p.setProperty('TOKEN_SECRET', s); }
+  return s;
+}
+
+function sign_(s) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(s, secret_()));
+}
+
+function makeToken_(email) {
+  const payload = lc_(email) + '|' + (Date.now() + 30 * 864e5);
+  return Utilities.base64EncodeWebSafe(payload) + '.' + sign_(payload);
+}
+
+function verifyToken_(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 2) throw new Error('Invalid session');
+  const payload = Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString();
+  if (sign_(payload) !== parts[1]) throw new Error('Invalid session');
+  const [email, exp] = payload.split('|');
+  if (Date.now() > Number(exp)) throw new Error('Session expired');
+  const m = member_(email);
+  if (!m || !isActive_(m)) throw new Error('Invalid session');
+  return publicUser_(m);
+}
+
+function publicUser_(m) {
+  return { email: lc_(m.email), name: m.name, team: m.team || '', role: m.role === 'admin' ? 'admin' : 'member' };
+}
+
+/* =============================================================
+ * Validation helpers
+ * ============================================================= */
+
+function validWeek_(weekStart, allowAny) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart || '')) throw new Error('Tuần không hợp lệ');
+  const week = mondayOf_(weekStart);
+  if (allowAny) return week;
+  const cur = mondayOf_(todayVN_());
+  const maxWeek = addDays_(cur, 7 * Number(cfg_().REG_OPEN_WEEKS_AHEAD || 1));
+  if (week > maxWeek) throw new Error('Chưa mở đăng ký cho tuần này');
+  return week;
+}
+
+function assertOpen_(week, slot) {
+  if (!slot) throw new Error('Không tìm thấy buổi học');
+  if (slotDate_(week, String(slot.day).toUpperCase()) + 'T' + hhmm_(slot.start) <= nowVN_()) throw new Error('Buổi này đã bắt đầu hoặc đã qua');
+}
+
+function assertOwner_(r, user) {
+  if (!r) throw new Error('Không tìm thấy đăng ký');
+  if (lc_(r.email) !== lc_(user.email) && user.role !== 'admin') throw new Error('Không có quyền');
+}
+
+function cleanTopic_(t) {
+  return String(t || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+
+/* =============================================================
+ * Sheet helpers
+ * ============================================================= */
+
+function ensureSheet_(name) {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName(name);
+  if (!sh) {
+    sh = ss.insertSheet(name);
+    sh.getRange(1, 1, 1, SHEETS[name].length).setValues([SHEETS[name]]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).setNumberFormat('@');
+  }
+  return sh;
+}
+
+function sheet_(name) {
+  return SpreadsheetApp.getActive().getSheetByName(name) || ensureSheet_(name);
+}
+
+function rows_(name) {
+  const values = sheet_(name).getDataRange().getValues();
+  const head = values.shift() || [];
+  const out = [];
+  values.forEach((r, i) => {
+    if (r.every(c => c === '')) return;
+    const o = { _row: i + 2 };
+    head.forEach((k, j) => { o[k] = norm_(r[j]); });
+    out.push(o);
+  });
+  return out;
+}
+
+function norm_(v) {
+  if (v instanceof Date) return v.getFullYear() < 1901 ? Utilities.formatDate(v, TZ, 'HH:mm') : Utilities.formatDate(v, TZ, 'yyyy-MM-dd');
+  return typeof v === 'string' ? v.trim() : v;
+}
+
+function append_(name, obj) {
+  sheet_(name).appendRow(SHEETS[name].map(h => (obj[h] === undefined || obj[h] === null ? '' : obj[h])));
+}
+
+function update_(name, row, patch) {
+  const sh = sheet_(name);
+  const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  Object.keys(patch).forEach(k => {
+    const c = head.indexOf(k);
+    if (c >= 0) sh.getRange(row._row, c + 1).setValue(patch[k]);
+  });
+}
+
+function withLock_(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+function cfg_() {
+  const o = {};
+  DEFAULT_CONFIG.forEach(r => { o[r[0]] = r[1]; });
+  rows_('Config').forEach(r => { if (r.key) o[r.key] = String(r.value); });
+  return o;
+}
+
+function member_(email) {
+  return rows_('Members').find(m => lc_(m.email) === lc_(email));
+}
+
+function activeMembers_() {
+  return rows_('Members').filter(m => m.email && isActive_(m));
+}
+
+function slotById_(id) {
+  return rows_('Slots').find(s => String(s.slotId) === String(id));
+}
+
+function regById_(id) {
+  return rows_('Registrations').find(r => r.id === id);
+}
+
+function activeRegs_(week, slotId) {
+  return rows_('Registrations').filter(r => r.weekStart === week && String(r.slotId) === String(slotId) && (r.status === 'pending' || r.status === 'approved'));
+}
+
+/* =============================================================
+ * Small utils
+ * ============================================================= */
+
+function lc_(s) { return String(s || '').trim().toLowerCase(); }
+function nameKey_(s) { return lc_(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/\s+/g, ' '); }
+function bool_(v) { return v === true || String(v).toLowerCase() === 'true'; }
+function isActive_(o) { return o.active === '' || o.active === undefined || bool_(o.active); }
+function esc_(s) { return String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function stamp_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss'); }
+function nowVN_() { return Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd'T'HH:mm"); }
+function todayVN_() { return nowVN_().slice(0, 10); }
+
+function hhmm_(t) {
+  const m = String(t || '').match(/(\d{1,2}):(\d{2})/);
+  return m ? ('0' + m[1]).slice(-2) + ':' + m[2] : String(t);
+}
+
+function addDays_(s, n) {
+  const p = s.split('-').map(Number);
+  return Utilities.formatDate(new Date(Date.UTC(p[0], p[1] - 1, p[2] + n)), 'UTC', 'yyyy-MM-dd');
+}
+
+function mondayOf_(s) {
+  const p = s.split('-').map(Number);
+  const wd = (new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay() + 6) % 7;
+  return addDays_(s, -wd);
+}
+
+function slotDate_(week, day) {
+  return addDays_(week, DAYS.indexOf(day));
+}

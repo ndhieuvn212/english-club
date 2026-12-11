@@ -1,0 +1,210 @@
+// DEMO backend: mô phỏng Google Apps Script bằng localStorage.
+// Chỉ dùng khi APP_CONFIG.API_URL để trống. Logic giống apps-script/Code.gs.
+window.MockApi = (function () {
+  'use strict';
+  const KEY = 'ec_mock_db_v3';
+  const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+  const MIN_PER_WEEK = 2, AHEAD = 1, ATTEND_MIN = 20;
+
+  const vnNow = () => new Date(Date.now() + 7 * 36e5).toISOString().slice(0, 16);
+  const parseYmd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+  const addDays = (s, n) => { const d = parseYmd(s); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const mondayOf = s => addDays(s, -((parseYmd(s).getUTCDay() + 6) % 7));
+  const slotDate = (w, day) => addDays(w, DAYS.indexOf(day));
+  const lc = s => String(s || '').trim().toLowerCase();
+  const nameKey = s => lc(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/\s+/g, ' ');
+  const uid = () => Math.random().toString(36).slice(2, 10);
+  const hash = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+
+  const NAMES = ['Nguyễn Văn An', 'Trần Thị Bình', 'Lê Minh Châu', 'Phạm Quốc Dũng', 'Hoàng Thu Hà', 'Vũ Đức Huy', 'Đặng Ngọc Khánh',
+    'Bùi Thanh Lam', 'Đỗ Hải Long', 'Ngô Phương Mai', 'Dương Tuấn Nam', 'Lý Bảo Ngọc', 'Trịnh Gia Phúc'];
+  const TOPICS = ['Daily stand-up in English', 'Explaining a bug to a customer', 'Weekend plans', 'Code review vocabulary', '', 'Presenting a demo', ''];
+
+  function seed() {
+    const members = [{ email: 'admin@demo.vn', name: 'Admin', team: 'Dev VN', role: 'admin' }];
+    NAMES.forEach(n => {
+      const p = n.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase().split(' ');
+      members.push({ email: `${p[p.length - 1]}.${p[0]}@demo.vn`, name: n, team: ['Backend', 'Frontend', 'QA', 'Mobile'][members.length % 4], role: 'member' });
+    });
+    const slots = [
+      ['S1', 'MON', '08:00', '09:00'], ['S2', 'MON', '20:00', '21:00'], ['S3', 'TUE', '20:00', '21:00'], ['S4', 'WED', '08:00', '09:00'],
+      ['S5', 'THU', '20:00', '21:00'], ['S6', 'FRI', '08:00', '09:00'], ['S7', 'FRI', '20:00', '21:00'], ['S8', 'SAT', '10:00', '11:00'],
+      ['S9', 'SAT', '20:00', '21:00'], ['S10', 'SUN', '20:00', '21:00'],
+    ].map(([id, day, start, end], i) => ({ slotId: id, label: 'Session ' + (i + 1), day, start, end, type: 'small', capacity: 4 }));
+    slots.push({ slotId: 'ALL', label: 'All Members', day: 'SUN', start: '10:00', end: '11:00', type: 'all', capacity: 99 });
+
+    const db = { members, slots, registrations: [], attendance: [], reviews: [] };
+    const thisWeek = mondayOf(vnNow().slice(0, 10));
+    // Số người đăng ký mỗi buổi (S1..S10) để demo đủ các màu xanh / vàng / đỏ
+    const plans = [[4, 3, 2, 1, 2, 0, 3, 1, 4, 2], [3, 4, 1, 2, 0, 4, 2, 1, 3, 2]];
+    [thisWeek, addDays(thisWeek, 7)].forEach((week, wi) => {
+      let mi = wi * 5;
+      plans[wi].forEach((n, si) => {
+        for (let j = 0; j < n; j++) {
+          const m = members[1 + (mi++ % (members.length - 1))];
+          if (wi === 1 && si === 0 && m.email === 'an.nguyen@demo.vn') continue;
+          db.registrations.push({ id: uid(), weekStart: week, slotId: slots[si].slotId, email: m.email, name: m.name,
+            topic: TOPICS[mi % TOPICS.length], status: (mi + wi) % 3 === 0 ? 'pending' : 'approved', createdAt: vnNow() });
+        }
+      });
+    });
+    return db;
+  }
+
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || seed(); } catch (e) { return seed(); } };
+  const save = db => localStorage.setItem(KEY, JSON.stringify(db));
+
+  function userFrom(db, token) {
+    const email = String(token || '').replace(/^mock:/, '');
+    const m = db.members.find(x => x.email === email);
+    if (!m) throw new Error('Invalid session');
+    return { email: m.email, name: m.name, team: m.team, role: m.role };
+  }
+
+  const active = (db, w, id) => db.registrations.filter(r => r.weekStart === w && r.slotId === id && (r.status === 'pending' || r.status === 'approved'));
+
+  function weekData(db, weekStart, user) {
+    const week = mondayOf(weekStart || vnNow().slice(0, 10));
+    const admin = user.role === 'admin';
+    const regs = db.registrations.filter(r => r.weekStart === week && r.status !== 'cancelled').map(r => Object.assign({}, r));
+    return {
+      weekStart: week, now: vnNow(), user,
+      config: { MIN_PER_WEEK, REG_OPEN_WEEKS_AHEAD: AHEAD, AUTO_APPROVE: false },
+      memberCount: db.members.length,
+      members: admin ? db.members.map(m => ({ email: m.email, name: m.name, team: m.team })) : [],
+      slots: db.slots.map(s => Object.assign({}, s)),
+      registrations: regs,
+      attendance: db.attendance.filter(a => a.weekStart === week && (admin || a.email === user.email)).map(a => Object.assign({}, a)),
+    };
+  }
+
+  function assertOpen(w, slot) {
+    if (slotDate(w, slot.day) + 'T' + slot.start <= vnNow()) throw new Error('Buổi này đã bắt đầu hoặc đã qua');
+  }
+
+  function upsertAtt(db, w, slot, email, minutes, source, present) {
+    const m = db.members.find(x => x.email === lc(email));
+    if (!m) return false;
+    const has = minutes !== null && minutes !== undefined && minutes !== '';
+    const p = present != null ? present : (!has || minutes >= ATTEND_MIN);
+    let a = db.attendance.find(x => x.weekStart === w && x.slotId === slot.slotId && x.email === m.email);
+    if (!a) { a = { weekStart: w, slotId: slot.slotId, date: slotDate(w, slot.day), email: m.email, name: m.name, minutes: '' }; db.attendance.push(a); }
+    if (source !== 'manual') a.minutes = has ? Math.round(minutes) : '';
+    a.present = p; a.source = source;
+    return true;
+  }
+
+  function review(db, month) {
+    const slots = Object.fromEntries(db.slots.map(s => [s.slotId, s]));
+    const inMonth = (w, id) => slots[id] && slotDate(w, slots[id].day).slice(0, 7) === month;
+    const regs = db.registrations.filter(r => r.status !== 'cancelled' && r.status !== 'rejected' && inMonth(r.weekStart, r.slotId));
+    const att = db.attendance.filter(a => String(a.date).slice(0, 7) === month && a.present);
+    const weeks = [];
+    for (let w = mondayOf(month + '-01'), i = 0; i < 6; i++, w = addDays(w, 7)) if (w.slice(0, 7) === month && w <= vnNow().slice(0, 10)) weeks.push(w);
+    const today = vnNow().slice(0, 10);
+    let allCount = 0;
+    for (let w = mondayOf(month + '-01'), i = 0; i < 6; i++, w = addDays(w, 7)) {
+      db.slots.filter(s => s.type === 'all').forEach(s => { const d = slotDate(w, s.day); if (d.slice(0, 7) === month && d <= today) allCount++; });
+    }
+    const saved = Object.fromEntries(db.reviews.filter(r => r.month === month).map(r => [r.email, r]));
+    return db.members.map(m => {
+      const mine = regs.filter(r => r.email === m.email);
+      const approved = mine.filter(r => r.status === 'approved');
+      const attended = att.filter(a => a.email === m.email).length;
+      const done = approved.filter(r => slotDate(r.weekStart, slots[r.slotId].day) + 'T' + slots[r.slotId].end <= vnNow());
+      const expected = done.length + allCount;
+      const s = saved[m.email] || {};
+      return {
+        email: m.email, name: m.name, team: m.team, registered: mine.length, approved: approved.length, attended,
+        attendanceRate: expected ? Math.round(attended / expected * 100) : 0,
+        weeksMetTarget: weeks.filter(w => approved.filter(r => r.weekStart === w && slots[r.slotId].type !== 'all').length >= MIN_PER_WEEK).length,
+        weeks: weeks.length, rating: s.rating || '', comment: s.comment || '',
+      };
+    });
+  }
+
+  const actions = {
+    login(db, p) {
+      const key = nameKey(p.name);
+      const m = db.members.find(x => nameKey(x.name) === key);
+      if (!key || !m || nameKey(p.password) !== key) throw new Error('Tên hoặc mật khẩu không đúng');
+      return { token: 'mock:' + m.email, user: { email: m.email, name: m.name, team: m.team, role: m.role } };
+    },
+    getWeek: (db, p, u) => weekData(db, p.weekStart, u),
+    register(db, p, u) {
+      const w = mondayOf(p.weekStart);
+      if (w > addDays(mondayOf(vnNow().slice(0, 10)), 7 * AHEAD)) throw new Error('Chưa mở đăng ký cho tuần này');
+      const slot = db.slots.find(s => s.slotId === p.slotId);
+      if (!slot || slot.type === 'all') throw new Error('Không đăng ký được buổi này');
+      assertOpen(w, slot);
+      const regs = active(db, w, slot.slotId);
+      if (regs.some(r => r.email === u.email)) throw new Error('Bạn đã đăng ký buổi này rồi');
+      if (regs.length >= slot.capacity) throw new Error('Buổi này đã đủ người');
+      db.registrations.push({ id: uid(), weekStart: w, slotId: slot.slotId, email: u.email, name: u.name, topic: String(p.topic || '').trim().slice(0, 200), status: 'pending', createdAt: vnNow() });
+      return { week: weekData(db, w, u), warnings: [], message: 'Đã đăng ký – chờ admin duyệt' };
+    },
+    updateTopic(db, p, u) {
+      const r = db.registrations.find(x => x.id === p.id);
+      if (!r || (r.email !== u.email && u.role !== 'admin')) throw new Error('Không có quyền');
+      r.topic = String(p.topic || '').trim().slice(0, 200);
+      return { week: weekData(db, r.weekStart, u), warnings: [], message: 'Đã cập nhật chủ đề' };
+    },
+    cancel(db, p, u) {
+      const r = db.registrations.find(x => x.id === p.id);
+      if (!r || (r.email !== u.email && u.role !== 'admin')) throw new Error('Không có quyền');
+      if (u.role !== 'admin') assertOpen(r.weekStart, db.slots.find(s => s.slotId === r.slotId));
+      r.status = 'cancelled';
+      return { week: weekData(db, r.weekStart, u), warnings: [], message: 'Đã huỷ đăng ký' };
+    },
+    approve(db, p, u) { return setStatus(db, p, u, 'approved'); },
+    reject(db, p, u) { return setStatus(db, p, u, 'rejected'); },
+    importAttendance(db, p, u) {
+      const w = mondayOf(p.weekStart), s = db.slots.find(x => x.slotId === p.slotId);
+      let n = 0;
+      (p.records || []).forEach(r => { if (upsertAtt(db, w, s, r.email, r.minutes, 'csv')) n++; });
+      return { week: weekData(db, w, u), warnings: [], message: 'Đã nhập ' + n + ' thành viên từ file' };
+    },
+    setAttendance(db, p, u) {
+      const w = mondayOf(p.weekStart);
+      upsertAtt(db, w, db.slots.find(x => x.slotId === p.slotId), p.email, null, 'manual', !!p.present);
+      return { week: weekData(db, w, u), warnings: [] };
+    },
+    monthlyReport: (db, p) => ({ month: p.month, rows: review(db, p.month) }),
+    saveReview(db, p, u) {
+      (p.rows || []).forEach(e => {
+        const ex = db.reviews.find(r => r.month === p.month && r.email === e.email);
+        if (ex) Object.assign(ex, { rating: e.rating, comment: e.comment, reviewedBy: u.email });
+        else db.reviews.push({ month: p.month, email: e.email, rating: e.rating, comment: e.comment, reviewedBy: u.email });
+      });
+      return { month: p.month, rows: review(db, p.month), message: 'Đã lưu đánh giá tháng ' + p.month };
+    },
+  };
+
+  function setStatus(db, p, u, status) {
+    const ids = p.ids || [];
+    db.registrations.forEach(r => {
+      if (!ids.includes(r.id) || r.status === 'cancelled') return;
+      r.status = status;
+    });
+    return { week: weekData(db, p.weekStart, u), warnings: [], message: (status === 'approved' ? 'Đã duyệt ' : 'Đã từ chối ') + ids.length + ' đăng ký' };
+  }
+
+  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview'];
+
+  async function call(action, payload, token) {
+    await new Promise(r => setTimeout(r, 150));
+    const db = load();
+    const fn = actions[action];
+    if (!fn) throw new Error('Unknown action ' + action);
+    let user = null;
+    if (action !== 'login') {
+      user = userFrom(db, token);
+      if (ADMIN.includes(action) && user.role !== 'admin') throw new Error('Chỉ admin mới làm được thao tác này');
+    }
+    const out = fn(db, payload, user);
+    save(db);
+    return JSON.parse(JSON.stringify(out));
+  }
+
+  return { call, reset: () => localStorage.removeItem(KEY) };
+})();
