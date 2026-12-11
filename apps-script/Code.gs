@@ -59,14 +59,7 @@ const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance',
 function setup() {
   Object.keys(SHEETS).forEach(ensureSheet_);
   // Sheet cũ: thêm các cột mới (vd. Members.teams) vào cuối hàng tiêu đề
-  Object.keys(SHEETS).forEach(name => {
-    const sh = sheet_(name);
-    const head = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(String);
-    SHEETS[name].filter(h => head.indexOf(h) < 0).forEach(h => {
-      const c = sh.getLastColumn() + 1;
-      sh.getRange(1, c).setValue(h).setFontWeight('bold');
-    });
-  });
+  Object.keys(SHEETS).forEach(ensureHeaders_);
   const haveKeys = rows_('Config').map(r => r.key);
   DEFAULT_CONFIG.forEach(r => { if (haveKeys.indexOf(r[0]) < 0) sheet_('Config').appendRow(r); });
   if (sheet_('Slots').getLastRow() < 2) DEFAULT_SLOTS.forEach(r => sheet_('Slots').appendRow(r));
@@ -103,6 +96,17 @@ function sendMeetingsJob() {
   if (!bool_(cfg_().AUTO_SEND_MEETINGS)) return;
   const res = sendMeetings_(mondayOf_(todayVN_()), null, false, { name: 'Auto (Monday)', email: 'system', role: 'admin' });
   Logger.log(res.message);
+}
+
+/** Thêm các cột còn thiếu (theo SHEETS) vào cuối hàng tiêu đề của 1 sheet. */
+function ensureHeaders_(name) {
+  const sh = sheet_(name);
+  const head = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(String);
+  SHEETS[name].filter(h => head.indexOf(h) < 0).forEach(h => {
+    const c = head.length + 1;
+    head.push(h);
+    sh.getRange(1, c).setValue(h).setFontWeight('bold');
+  });
 }
 
 /** Thêm các key còn thiếu (theo DEFAULT_CONFIG) vào sheet Config, giữ nguyên giá trị đang có. */
@@ -432,6 +436,7 @@ function sendMeetings_(week, slotIds, force, user) {
     throw new Error('Automatic invites are not set up yet – paste the flow URL as MEETING_FLOW_URL in the Config sheet');
   }
   const utc = lc_(cfg.MEETING_TIMES) === 'utc';
+  ensureHeaders_('Meetings');
   const d = weekData_(week, Object.assign({}, user, { role: 'admin' }));
   const name = String(cfg.CLUB_NAME || 'English Club');
   const sent = {};

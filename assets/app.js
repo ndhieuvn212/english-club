@@ -481,6 +481,7 @@
     return `
       <details class="send-hist">
         <summary>📜 Send history (${list.length})</summary>
+        <p class="muted small">✓ Sent = the Power Automate flow accepted it. If a meeting does not show up in Teams, open the flow's run history in Power Automate to see why.</p>
         <div class="table-wrap"><table>
           <thead><tr><th>When</th>${slotId ? '' : '<th>Session</th>'}<th>By</th><th>Result</th><th>Sent to</th></tr></thead>
           <tbody>${list.map(m => {
