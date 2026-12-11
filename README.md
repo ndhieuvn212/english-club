@@ -107,6 +107,8 @@ Mở một buổi trên lịch:
 - **📅 Create Teams meeting**: mở cửa sổ tạo cuộc họp mới trong Teams, đã điền sẵn tiêu đề, giờ (GMT+7), danh sách người đã đăng ký và chủ đề của họ. Tutor kiểm tra lại rồi bấm **Send**.
 - **📋 Copy emails**: copy email những người đã đăng ký (cách nhau bằng `; `) để dán vào ô *Required* trong Outlook.
 
+Hoặc làm cho cả tuần ở tab **Admin → 📅 Teams meetings**: bảng mọi buổi trong tuần đang xem, mỗi buổi có **📅 Create meeting** / **📋 Emails**; **📅 Open all** mở form cuộc họp cho mọi buổi (mỗi buổi 1 tab – cần cho phép pop-up); **🧪 Test** mở form không mời ai để thử; **📋 All emails this week** copy email mọi người đã đăng ký trong tuần.
+
 Buổi All Members mời tất cả thành viên. Email lấy từ cột `Members.teams`. Sheet cũ: chạy lại `setup` để thêm cột `teams` và key `TEAMS_EMAIL_DOMAIN`.
 
 ---

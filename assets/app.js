@@ -464,6 +464,41 @@
       ${timeEditor(s, past)}`);
   }
 
+  /* Admin tab: Teams meetings for every session of the week shown */
+  function meetingsSection() {
+    const d = S.data;
+    const list = d.slots.slice().sort((a, b) => (DAYS.indexOf(a.day) - DAYS.indexOf(b.day)) || (toMin(a.start) - toMin(b.start)));
+    const upcoming = list.filter(s => !isPast(s) && attendees(s).length);
+    const rows = list.map(s => {
+      const past = isPast(s), emails = attendees(s);
+      const who = s.type === 'all' ? `All members (${emails.length})` : activeRegs(s.slotId).map(r => esc(r.name)).join(', ');
+      return `
+        <tr class="${past ? 'muted' : ''}">
+          <td><b>${esc(s.label)}</b><br><small class="muted">${DAY_LONG[s.day]} ${dm(slotDate(s))} · ${s.start}–${s.end}</small></td>
+          <td class="num">${s.type === 'all' ? '–' : `${activeRegs(s.slotId).length}/${s.capacity}`}</td>
+          <td>${who || '<span class="muted">Nobody yet</span>'}</td>
+          <td class="nowrap">${past ? '<span class="muted small">Already took place</span>' : emails.length ? `
+            <a class="btn xs primary" href="${esc(teamsLink(s, emails))}" target="_blank" rel="noopener">📅 Create meeting</a>
+            <button class="btn xs" data-act="copy-emails" data-slot="${s.slotId}">📋 Emails</button>` : '<span class="muted small">Nothing to invite</span>'}</td>
+        </tr>`;
+    }).join('');
+    return `
+    <section class="card">
+      <div class="sec-head">
+        <div><h3>📅 Teams meetings – week ${dm(d.weekStart)} – ${dm(addDays(d.weekStart, 6))}</h3>
+          <p class="muted small">Each button opens a new Teams meeting with the time, title, topics and attendees filled in – check it and click <b>Send</b> in Teams. Best done after Monday 00:00, when the week is locked. Use the arrows at the top to pick another week.</p></div>
+        <div class="row">
+          <a class="btn ghost" href="${esc(teamsLink(Object.assign({}, list.find(s => !isPast(s)) || list[0] || {}, { label: 'TEST meeting (no attendees)' }), []))}" target="_blank" rel="noopener" title="Opens a Teams meeting form with nobody invited – just to check that it works">🧪 Test (no attendees)</a>
+          <button class="btn" data-act="copy-week-emails" ${upcoming.length ? '' : 'disabled'}>📋 All emails this week</button>
+          <button class="btn ok" data-act="open-week-meetings" ${upcoming.length ? '' : 'disabled'}>📅 Open all ${upcoming.length} meeting(s)</button>
+        </div>
+      </div>
+      <div class="table-wrap"><table class="meet-tbl">
+        <thead><tr><th>Session</th><th>Size</th><th>Who</th><th></th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+    </section>`;
+  }
+
   /* Tutor/admin: invite the people who signed up to a Teams meeting */
   function attendees(s) {
     const invite = email => (S.data.members.find(m => m.email === email) || {}).invite || email;
@@ -622,6 +657,7 @@
         <div class="chips">${below.length ? below.map(m => `<span class="chip warn">${esc(m.name)} · ${counts[m.email] || 0}</span>`).join('') : '<span class="muted">Everyone has enough 👏</span>'}</div>
       </section>
 
+    ${meetingsSection()}
     ${removedSec}
     ${attendanceSection()}
     ${weekReportSection()}
@@ -812,6 +848,19 @@
       const text = attendees(s).join('; ');
       if (await copyText(text)) toast('Copied ' + attendees(s).length + ' email(s) – paste them into "Required" in Outlook/Teams', 'ok');
       else window.prompt('Copy these emails:', text);
+    },
+    'copy-week-emails': async () => {
+      const all = [...new Set(S.data.slots.filter(s => !isPast(s) && s.type !== 'all').flatMap(attendees))];
+      const text = all.join('; ');
+      if (await copyText(text)) toast('Copied ' + all.length + ' email(s) of everyone signed up this week', 'ok');
+      else window.prompt('Copy these emails:', text);
+    },
+    'open-week-meetings': () => {
+      const list = S.data.slots.slice().sort((a, b) => (DAYS.indexOf(a.day) - DAYS.indexOf(b.day)) || (toMin(a.start) - toMin(b.start))).filter(s => !isPast(s) && attendees(s).length);
+      if (!confirm(`Open ${list.length} Teams meeting form(s), one tab per session?\nYou still check each one and click Send in Teams. If only one tab opens, allow pop-ups for this site.`)) return;
+      let blocked = 0;
+      list.forEach(s => { const w = window.open(teamsLink(s, attendees(s)), '_blank'); if (w) w.opener = null; else blocked++; });
+      if (blocked) toast(`The browser blocked ${blocked} tab(s) – allow pop-ups for this site, or use the 📅 Create meeting buttons one by one`, 'warn');
     },
     'move-reset': el => mutate('moveSlot', { slotId: el.dataset.slot, reset: true }),
     'slot-remove': async el => {
