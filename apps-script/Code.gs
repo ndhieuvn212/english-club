@@ -46,7 +46,7 @@ const DEFAULT_SLOTS = [
   ['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE'],
 ];
 
-const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview'];
+const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport'];
 
 /* =============================================================
  * Setup & triggers (chạy tay trong editor)
@@ -349,20 +349,78 @@ const ACTIONS = {
 
   // Lưu điểm/nhận xét đang sửa rồi gửi bảng tổng kết tháng lên Teams channel.
   sendReview(p, user) {
-    const url = String(cfg_().TEAMS_WEBHOOK_URL || '').trim();
-    if (!url) throw new Error('Teams is not set up yet – add the webhook URL as TEAMS_WEBHOOK_URL in the Config sheet');
+    if (!String(cfg_().TEAMS_WEBHOOK_URL || '').trim()) throw new Error('Teams is not set up yet – add the webhook URL as TEAMS_WEBHOOK_URL in the Config sheet');
     const rows = withLock_(() => {
       if (p.rows) saveReviewRows_(p.month, p.rows, user.email);
       return buildReview_(p.month);
     });
-    const resp = UrlFetchApp.fetch(url, {
-      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-      payload: JSON.stringify({ type: 'message', attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: reviewCard_(p.month, rows, !!p.comments, user) }] }),
-    });
-    if (resp.getResponseCode() >= 300) throw new Error('Teams did not accept the message (HTTP ' + resp.getResponseCode() + ') – check TEAMS_WEBHOOK_URL');
+    postTeamsCard_(reviewCard_(p.month, rows, !!p.comments, user));
     return { month: p.month, rows, message: 'Sent the ' + p.month + ' review to Teams ✓' };
   },
+
+  // Gửi báo cáo của 1 tuần (ai đăng ký mấy buổi, có mặt / vắng) lên Teams channel.
+  sendWeekReport(p, user) {
+    const week = validWeek_(p.weekStart, true);
+    postTeamsCard_(weekCard_(week, user));
+    return { message: 'Sent the week report (' + week + ') to Teams ✓' };
+  },
 };
+
+function postTeamsCard_(card) {
+  const url = String(cfg_().TEAMS_WEBHOOK_URL || '').trim();
+  if (!url) throw new Error('Teams is not set up yet – add the webhook URL as TEAMS_WEBHOOK_URL in the Config sheet');
+  const resp = UrlFetchApp.fetch(url, {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    payload: JSON.stringify({ type: 'message', attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: card }] }),
+  });
+  if (resp.getResponseCode() >= 300) throw new Error('Teams did not accept the message (HTTP ' + resp.getResponseCode() + ') – check TEAMS_WEBHOOK_URL');
+}
+
+/** Adaptive card cho 1 tuần – cùng cách tính với bảng "Who's signed up" trên web. */
+function weekCard_(week, user) {
+  const d = weekData_(week, user);
+  const min = d.config.MIN_PER_WEEK, now = nowVN_();
+  const slot = {};
+  d.slots.forEach(s => { slot[s.slotId] = s; });
+  const checked = {};
+  d.attendance.forEach(a => { checked[a.slotId] = true; });
+  const state = r => {
+    const s = slot[r.slotId];
+    if (slotDate_(week, s.day) + 'T' + s.end > now) return 'upcoming';
+    const a = d.attendance.find(t => t.slotId === r.slotId && t.email === r.email);
+    if (a) return a.present ? 'attended' : 'absent';
+    return checked[r.slotId] ? 'absent' : 'unchecked';
+  };
+  const by = {};
+  d.members.forEach(m => { by[m.email] = { name: m.name, n: 0, attended: 0, absent: 0, upcoming: 0, unchecked: 0 }; });
+  d.registrations.filter(r => (r.status === 'pending' || r.status === 'approved') && slot[r.slotId] && slot[r.slotId].type === 'small').forEach(r => {
+    const o = by[r.email] = by[r.email] || { name: r.name, n: 0, attended: 0, absent: 0, upcoming: 0, unchecked: 0 };
+    o.n++; o[state(r)] = (o[state(r)] || 0) + 1;
+  });
+  const rows = Object.keys(by).map(k => by[k]).sort((a, b) => b.n - a.n || a.absent - b.absent || b.attended - a.attended || String(a.name).localeCompare(String(b.name)));
+  const medal = ['🥇', '🥈', '🥉'];
+  const sum = k => rows.reduce((t, r) => t + (r[k] || 0), 0);
+  const below = rows.filter(r => r.n < min).length;
+  const dm = s => s.slice(8, 10) + '/' + s.slice(5, 7);
+  const facts = rows.map((r, i) => {
+    const parts = [r.n + ' session' + (r.n === 1 ? '' : 's')];
+    if (r.attended) parts.push('✓ ' + r.attended + ' attended');
+    if (r.absent) parts.push('✗ ' + r.absent + ' absent');
+    if (r.upcoming) parts.push(r.upcoming + ' upcoming');
+    if (r.unchecked) parts.push(r.unchecked + ' not checked');
+    if (r.n < min) parts.push('⚠️ below ' + min);
+    return { title: (r.n && i < 3 ? medal[i] + ' ' : r.n ? (i + 1) + '. ' : '– ') + r.name, value: parts.join(' · ') };
+  });
+  return {
+    $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', type: 'AdaptiveCard', version: '1.4', msteams: { width: 'Full' },
+    body: [
+      { type: 'TextBlock', text: '📅 English Club – Week ' + dm(week) + ' – ' + dm(addDays_(week, 6)), weight: 'Bolder', size: 'Medium', wrap: true },
+      { type: 'TextBlock', text: rows.filter(r => r.n).length + '/' + rows.length + ' members signed up · ' + sum('n') + ' sign-ups · ' + sum('attended') + ' attended · ' + sum('absent') + ' absent · ' + below + ' below ' + min + ' sessions', isSubtle: true, wrap: true, spacing: 'None' },
+      { type: 'FactSet', facts },
+      { type: 'TextBlock', text: 'Sent by ' + user.name, isSubtle: true, size: 'Small', wrap: true },
+    ],
+  };
+}
 
 /** Adaptive card: bảng tổng kết tháng, xếp theo số buổi có mặt. */
 function reviewCard_(month, rows, withComments, user) {

@@ -616,7 +616,10 @@
     </section>
 
       <section class="card">
-        <h3>Fewer than ${min} sessions this week (${below.length}/${d.members.length})</h3>
+        <div class="sec-head">
+          <h3>Fewer than ${min} sessions this week (${below.length}/${d.members.length})</h3>
+          <button class="btn ok" data-act="send-week">📤 Send week report to Teams</button>
+        </div>
         <div class="chips">${below.length ? below.map(m => `<span class="chip warn">${esc(m.name)} · ${counts[m.email] || 0}</span>`).join('') : '<span class="muted">Everyone has enough 👏</span>'}</div>
       </section>
 
@@ -802,6 +805,10 @@
         const r = await api('sendReview', { month: S.review.month, comments, rows: S.review.rows.map(x => ({ email: x.email, rating: x.rating, comment: x.comment })) });
         S.review = r; toast(r.message || 'Sent', 'ok');
       } catch (e) { handleErr(e); } finally { setBusy(false); render(); }
+    },
+    'send-week': () => {
+      if (!confirm(`Send the report for week ${dm(S.data.weekStart)} – ${dm(addDays(S.data.weekStart, 6))} to the Teams channel?\nIt lists who signed up for how many sessions, who attended and who was absent.`)) return;
+      mutate('sendWeekReport', {});
     },
     'export-review': exportReview,
   };

@@ -247,6 +247,7 @@ window.MockApi = (function () {
       }
       return { week: weekData(db, w, u), warnings: [], message };
     },
+    sendWeekReport: (db, p) => ({ message: 'Demo: would send the week report (' + mondayOf(p.weekStart) + ') to Teams' }),
     sendReview(db, p, u) {
       const r = actions.saveReview(db, p, u);
       return Object.assign(r, { message: 'Demo: would send the ' + p.month + ' review to Teams' });
@@ -271,7 +272,7 @@ window.MockApi = (function () {
     return { week: weekData(db, p.weekStart, u), warnings: [], message: (status === 'approved' ? 'Approved ' : 'Rejected ') + ids.length + ' sign-up(s)' };
   }
 
-  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview'];
+  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport'];
 
   async function call(action, payload, token) {
     await new Promise(r => setTimeout(r, 150));

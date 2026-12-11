@@ -155,3 +155,7 @@ Mở 1 buổi trên lịch → **🗑 Remove this session** → chọn **Only th
 ### Gửi Monthly review lên Teams
 
 Tab **Admin → Monthly review** → **Generate report** → chấm điểm → **📤 Send to Teams**. Điểm đang sửa được lưu trước, rồi bảng tổng kết (xếp theo số buổi có mặt, % chuyên cần, số tuần đủ buổi, điểm) được gửi lên channel. Tick **Include comments** nếu muốn gửi kèm nhận xét. Cần có `TEAMS_WEBHOOK_URL` trong sheet `Config` (xem mục "Thông báo lên Teams channel").
+
+### Gửi báo cáo tuần lên Teams
+
+Tab **Admin** (đang xem tuần nào thì gửi tuần đó) → **📤 Send week report to Teams**: danh sách ai đăng ký mấy buổi, có mặt / vắng / chưa điểm danh, ai dưới số buổi tối thiểu.
