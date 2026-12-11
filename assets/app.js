@@ -469,16 +469,21 @@
     const d = S.data;
     const list = d.slots.slice().sort((a, b) => (DAYS.indexOf(a.day) - DAYS.indexOf(b.day)) || (toMin(a.start) - toMin(b.start)));
     const upcoming = list.filter(s => !isPast(s) && attendees(s).length);
+    const sentBy = {};
+    (d.meetings || []).forEach(m => { sentBy[m.slotId] = m; });
+    const toSend = upcoming.filter(s => !sentBy[s.slotId]);
     const rows = list.map(s => {
-      const past = isPast(s), emails = attendees(s);
+      const past = isPast(s), emails = attendees(s), sent = sentBy[s.slotId];
+      const status = sent ? `<span class="chip approved" title="Sent ${esc(sent.sentAt)} by ${esc(sent.sentBy)}">✓ Invite sent</span>${sent.start && sent.start !== s.start ? ' <span class="chip warn">time changed</span>' : ''}` : '';
       const who = s.type === 'all' ? `All members (${emails.length})` : activeRegs(s.slotId).map(r => esc(r.name)).join(', ');
       return `
         <tr class="${past ? 'muted' : ''}">
           <td><b>${esc(s.label)}</b><br><small class="muted">${DAY_LONG[s.day]} ${dm(slotDate(s))} · ${s.start}–${s.end}</small></td>
           <td class="num">${s.type === 'all' ? '–' : `${activeRegs(s.slotId).length}/${s.capacity}`}</td>
           <td>${who || '<span class="muted">Nobody yet</span>'}</td>
-          <td class="nowrap">${past ? '<span class="muted small">Already took place</span>' : emails.length ? `
-            <a class="btn xs primary" href="${esc(teamsLink(s, emails))}" target="_blank" rel="noopener">📅 Create meeting</a>
+          <td class="nowrap">${status} ${past ? '<span class="muted small">Already took place</span>' : emails.length ? `
+            <button class="btn xs ok" data-act="send-meetings" data-slot="${s.slotId}">🤖 ${sent ? 'Send again' : 'Send invite'}</button>
+            <a class="btn xs primary" href="${esc(teamsLink(s, emails))}" target="_blank" rel="noopener">📅 Open in Teams</a>
             <button class="btn xs" data-act="copy-emails" data-slot="${s.slotId}">📋 Emails</button>` : '<span class="muted small">Nothing to invite</span>'}</td>
         </tr>`;
     }).join('');
@@ -486,11 +491,12 @@
     <section class="card">
       <div class="sec-head">
         <div><h3>📅 Teams meetings – week ${dm(d.weekStart)} – ${dm(addDays(d.weekStart, 6))}</h3>
-          <p class="muted small">Each button opens a new Teams meeting with the time, title, topics and attendees filled in – check it and click <b>Send</b> in Teams. Best done after Monday 00:00, when the week is locked. Use the arrows at the top to pick another week.</p></div>
+          <p class="muted small"><b>🤖 Send</b> creates the Teams meetings and sends the invites automatically (via the Power Automate flow in <code>Config → MEETING_FLOW_URL</code>); sessions already sent are skipped. <b>📅 Open in Teams</b> opens a pre-filled meeting form instead. Best done after Monday 00:00, when the week is locked. Use the arrows at the top to pick another week.</p></div>
         <div class="row">
           <a class="btn ghost" href="${esc(teamsLink(Object.assign({}, list.find(s => !isPast(s)) || list[0] || {}, { label: 'TEST meeting (no attendees)' }), []))}" target="_blank" rel="noopener" title="Opens a Teams meeting form with nobody invited – just to check that it works">🧪 Test (no attendees)</a>
           <button class="btn" data-act="copy-week-emails" ${upcoming.length ? '' : 'disabled'}>📋 All emails this week</button>
-          <button class="btn ok" data-act="open-week-meetings" ${upcoming.length ? '' : 'disabled'}>📅 Open all ${upcoming.length} meeting(s)</button>
+          <button class="btn" data-act="open-week-meetings" ${upcoming.length ? '' : 'disabled'}>📅 Open all ${upcoming.length} in Teams</button>
+          <button class="btn ok" data-act="send-meetings" ${toSend.length ? '' : 'disabled'}>🤖 Send ${toSend.length} invite(s)</button>
         </div>
       </div>
       <div class="table-wrap"><table class="meet-tbl">
@@ -848,6 +854,15 @@
       const text = attendees(s).join('; ');
       if (await copyText(text)) toast('Copied ' + attendees(s).length + ' email(s) – paste them into "Required" in Outlook/Teams', 'ok');
       else window.prompt('Copy these emails:', text);
+    },
+    'send-meetings': el => {
+      const one = el.dataset.slot ? slotById(el.dataset.slot) : null;
+      const sent = one && (S.data.meetings || []).some(m => m.slotId === one.slotId);
+      const msg = one
+        ? `${sent ? 'Send the invite for ' + one.label + ' AGAIN? People will get a second meeting.' : 'Create the Teams meeting for ' + one.label + ' and send the invite now?'}`
+        : 'Create a Teams meeting for every session this week that has sign-ups and has not been sent yet, and send the invites now?';
+      if (!confirm(msg)) return;
+      mutate('sendMeetings', one ? { slotIds: [one.slotId], force: sent } : {});
     },
     'copy-week-emails': async () => {
       const all = [...new Set(S.data.slots.filter(s => !isPast(s) && s.type !== 'all').flatMap(attendees))];

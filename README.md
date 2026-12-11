@@ -161,3 +161,11 @@ Tab **Admin → Monthly review** → **Generate report** → chấm điểm → 
 ### Gửi báo cáo tuần lên Teams
 
 Tab **Admin → Weekly report** → chọn 1 ngày trong tuần → **Generate report** → xem bảng (xếp hạng, số buổi, có mặt / vắng / chưa điểm danh / sắp tới, đủ số buổi tối thiểu chưa) → **Export CSV** hoặc **📤 Send to Teams**.
+
+### Tự gửi lời mời họp Teams (Power Automate)
+
+1. Trên make.powerautomate.com: **My flows** → flow webhook đang dùng → **⋯ → Save As** (vd. *English Club – Create meetings*) → **Edit** → giữ trigger, xoá các bước khác → thêm **Create a Teams meeting**:
+   Subject `triggerBody()?['subject']`, Body `triggerBody()?['content']`, Start `triggerBody()?['start']`, End `triggerBody()?['end']` (dùng **fx**), Time zone UTC+07 (Bangkok/Hanoi, hoặc *SE Asia Standard Time*), Calendar id `Calendar`, Advanced → Required attendees `triggerBody()?['attendees']` → **Save** → copy URL của trigger.
+2. Sheet `Config`: dán URL vào `MEETING_FLOW_URL`. Nếu flow dùng múi giờ UTC thì đặt `MEETING_TIMES = utc`.
+3. Tab **Admin → 📅 Teams meetings**: **🤖 Send N invite(s)** (cả tuần) hoặc **🤖 Send invite** từng buổi. Buổi đã gửi được ghi vào sheet `Meetings` và không gửi lại (trừ khi bấm **Send again**).
+4. Tự gửi lúc 00:05 thứ Hai: chạy hàm `setupMeetingTrigger` 1 lần trong Apps Script và đặt `AUTO_SEND_MEETINGS = true`.

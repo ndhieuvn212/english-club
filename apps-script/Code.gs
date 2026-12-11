@@ -19,6 +19,7 @@ const SHEETS = {
   Registrations: ['id', 'weekStart', 'slotId', 'email', 'name', 'topic', 'status', 'createdAt', 'updatedAt', 'approvedBy', 'approvedAt'],
   Attendance: ['weekStart', 'slotId', 'date', 'email', 'name', 'minutes', 'present', 'source', 'updatedAt'],
   SlotOverrides: ['weekStart', 'slotId', 'scope', 'day', 'start', 'end', 'updatedBy', 'updatedAt', 'off'],
+  Meetings: ['weekStart', 'slotId', 'subject', 'start', 'end', 'attendees', 'sentAt', 'sentBy'],
   MonthlyReview: ['month', 'email', 'name', 'team', 'registered', 'approved', 'attended', 'attendanceRate', 'weeksMetTarget', 'weeks', 'rating', 'comment', 'reviewedBy', 'updatedAt'],
 };
 
@@ -30,6 +31,9 @@ const DEFAULT_CONFIG = [
   ['TEAMS_WEBHOOK_URL', '', 'URL webhook của Teams Workflows ("Post to a channel when a webhook request is received"). Để trống = không gửi'],
   ['TEAMS_EMAIL_DOMAIN', 'cisbox.com', 'Đuôi email gắn vào Teams ID ở cột Members.teams (vd. hieu.nguyen → hieu.nguyen@cisbox.com)'],
   ['TEAMS_NOTIFY', 'register,cancel,approve,reject,move', 'Các sự kiện gửi lên Teams channel, cách nhau bằng dấu phẩy'],
+  ['MEETING_FLOW_URL', '', 'URL của flow Power Automate "English Club – Create meetings" (tự tạo cuộc họp Teams cho từng buổi). Để trống = tắt'],
+  ['MEETING_TIMES', 'local', 'Giờ gửi sang flow: local = giờ VN (flow chọn múi giờ UTC+07 / SE Asia); utc = giờ UTC (flow chọn múi giờ UTC)'],
+  ['AUTO_SEND_MEETINGS', 'false', 'true = 00:05 thứ Hai tự gửi lời mời họp Teams cho cả tuần (cần chạy setupMeetingTrigger 1 lần)'],
 ];
 
 const DEFAULT_SLOTS = [
@@ -46,7 +50,7 @@ const DEFAULT_SLOTS = [
   ['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE'],
 ];
 
-const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams'];
+const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings'];
 
 /* =============================================================
  * Setup & triggers (chạy tay trong editor)
@@ -85,6 +89,26 @@ function testTeams() {
 function setupTriggers() {
   ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('monthlyReviewJob').timeBased().onMonthDay(1).atHour(6).inTimezone(TZ).create();
+}
+
+/** Tạo trigger 00:05 thứ Hai: tự gửi lời mời họp cho tuần mới (chỉ chạy khi AUTO_SEND_MEETINGS = true). */
+function setupMeetingTrigger() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'sendMeetingsJob').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('sendMeetingsJob').timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(0).nearMinute(5).inTimezone(TZ).create();
+  ensureConfigKeys_();
+  Logger.log('Đã tạo trigger. Đặt AUTO_SEND_MEETINGS = true trong sheet Config để bật.');
+}
+
+function sendMeetingsJob() {
+  if (!bool_(cfg_().AUTO_SEND_MEETINGS)) return;
+  const res = sendMeetings_(mondayOf_(todayVN_()), null, false, { name: 'Auto (Monday)', email: 'system', role: 'admin' });
+  Logger.log(res.message);
+}
+
+/** Thêm các key còn thiếu (theo DEFAULT_CONFIG) vào sheet Config, giữ nguyên giá trị đang có. */
+function ensureConfigKeys_() {
+  const have = rows_('Config').map(r => r.key);
+  DEFAULT_CONFIG.forEach(r => { if (have.indexOf(r[0]) < 0) sheet_('Config').appendRow(r); });
 }
 
 function monthlyReviewJob() {
@@ -359,6 +383,12 @@ const ACTIONS = {
   },
 
   // Gửi báo cáo của 1 tuần (ai đăng ký mấy buổi, có mặt / vắng) lên Teams channel.
+  // Gửi lời mời họp Teams cho các buổi của tuần (qua flow Power Automate). slotIds = chỉ các buổi này; force = gửi lại cả buổi đã gửi.
+  sendMeetings(p, user) {
+    const week = validWeek_(p.weekStart, true);
+    return Object.assign(sendMeetings_(week, p.slotIds || null, !!p.force, user), { week: weekData_(week, user) });
+  },
+
   // Nút "🔔 Test Teams": gửi 1 tin ngắn để kiểm tra kết nối.
   testTeams(p, user) {
     postTeamsCard_({
@@ -392,6 +422,65 @@ function postTeamsCard_(card) {
   });
   if (resp.getResponseCode() >= 300) throw new Error('Teams did not accept the message (HTTP ' + resp.getResponseCode() + ') – check TEAMS_WEBHOOK_URL');
 }
+
+/** Gửi từng buổi (có người tham dự, chưa diễn ra, chưa gửi) sang flow tạo cuộc họp Teams. */
+function sendMeetings_(week, slotIds, force, user) {
+  const cfg = cfg_();
+  const url = String(cfg.MEETING_FLOW_URL || '').trim();
+  if (!url) {
+    ensureConfigKeys_();
+    throw new Error('Automatic invites are not set up yet – paste the flow URL as MEETING_FLOW_URL in the Config sheet');
+  }
+  const utc = lc_(cfg.MEETING_TIMES) === 'utc';
+  const d = weekData_(week, Object.assign({}, user, { role: 'admin' }));
+  const name = String(cfg.CLUB_NAME || 'English Club');
+  const sent = {};
+  rows_('Meetings').filter(m => m.weekStart === week).forEach(m => { sent[String(m.slotId)] = m; });
+  const memberBy = {};
+  rows_('Members').forEach(m => { memberBy[lc_(m.email)] = m; });
+  const invite = email => (memberBy[email] ? inviteEmail_(memberBy[email], cfg) : email);
+  const stamp = (date, hm) => {
+    let day = date, t = hm;
+    if (hm === '24:00') { day = addDays_(date, 1); t = '00:00'; }
+    if (!utc) return day + 'T' + t + ':00';
+    const z = new Date(day + 'T' + t + ':00+07:00');
+    return Utilities.formatDate(z, 'UTC', "yyyy-MM-dd'T'HH:mm:ss");
+  };
+  const list = d.slots.slice().sort((a, b) => (DAYS.indexOf(a.day) - DAYS.indexOf(b.day)) || (a.start < b.start ? -1 : 1))
+    .filter(s => !slotIds || slotIds.indexOf(s.slotId) >= 0);
+  let ok = 0, skipped = 0, empty = 0;
+  const fails = [];
+  list.forEach(s => {
+    const date = slotDate_(week, s.day);
+    if (date + 'T' + s.start <= nowVN_()) { skipped++; return; }
+    if (sent[s.slotId] && !force) { skipped++; return; }
+    const regs = d.registrations.filter(r => r.slotId === s.slotId && (r.status === 'pending' || r.status === 'approved'));
+    const emails = s.type === 'all' ? d.members.map(m => m.invite || m.email) : regs.map(r => invite(r.email));
+    const attendees = emails.filter((e, i) => e && emails.indexOf(e) === i);
+    if (!attendees.length) { empty++; return; }
+    const topics = regs.map(r => '<li>' + esc_(r.name) + (r.topic ? ': ' + esc_(r.topic) : '') + '</li>').join('');
+    const body = {
+      subject: name + ' – ' + s.label + ' (' + DAYS_LONG_[s.day] + ' ' + date.slice(8, 10) + '/' + date.slice(5, 7) + ')',
+      start: stamp(date, s.start), end: stamp(date, s.end), attendees: attendees.join(';'),
+      content: '<p><b>' + esc_(name + ' – ' + s.label) + '</b><br>' + DAYS_LONG_[s.day] + ' ' + date + ' · ' + s.start + '–' + s.end + ' (GMT+7)</p>' + (topics ? '<p>Topics:</p><ul>' + topics + '</ul>' : '<p>All members are invited.</p>'),
+    };
+    const resp = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true });
+    if (resp.getResponseCode() >= 300) { fails.push(s.label + ' (HTTP ' + resp.getResponseCode() + ')'); return; }
+    withLock_(() => {
+      deleteRows_('Meetings', m => m.weekStart === week && String(m.slotId) === s.slotId);
+      append_('Meetings', { weekStart: week, slotId: s.slotId, subject: body.subject, start: s.start, end: s.end, attendees: body.attendees, sentAt: stamp_(), sentBy: user.name });
+    });
+    ok++;
+  });
+  if (fails.length && !ok) throw new Error('The flow did not accept the invites: ' + fails.join(', ') + ' – check MEETING_FLOW_URL and the flow');
+  const parts = ['Sent ' + ok + ' meeting invite(s) to Teams'];
+  if (skipped) parts.push(skipped + ' already sent or past');
+  if (empty) parts.push(empty + ' with nobody signed up');
+  if (fails.length) parts.push('failed: ' + fails.join(', '));
+  return { message: parts.join(' · ') };
+}
+
+const DAYS_LONG_ = { MON: 'Monday', TUE: 'Tuesday', WED: 'Wednesday', THU: 'Thursday', FRI: 'Friday', SAT: 'Saturday', SUN: 'Sunday' };
 
 /** Số liệu 1 tuần cho từng thành viên – cùng cách tính với bảng "Who's signed up" trên web. */
 function weekRows_(week, user) {
@@ -528,6 +617,7 @@ function weekData_(weekStart, user) {
     memberCount: members.length,
     members: isAdmin ? members.map(m => ({ email: lc_(m.email), name: m.name, team: m.team, invite: inviteEmail_(m, cfg) })) : [],
     slots, removedSlots, registrations: regs, attendance,
+    meetings: isAdmin ? rows_('Meetings').filter(m => m.weekStart === week).map(m => ({ slotId: String(m.slotId), sentAt: m.sentAt, sentBy: m.sentBy, start: m.start })) : [],
   };
 }
 

@@ -91,6 +91,7 @@ window.MockApi = (function () {
       removedSlots: admin ? db.slots.map(s => effSlot(db, s, week)).filter(s => s.off).map(s => Object.assign(s, { off: s.moved })) : [],
       registrations: regs,
       attendance: db.attendance.filter(a => a.weekStart === week).map(a => Object.assign({}, a)),
+      meetings: admin ? (db.meetings || []).filter(m => m.weekStart === week) : [],
     };
   }
 
@@ -272,6 +273,20 @@ window.MockApi = (function () {
       }
       return { week: weekData(db, w, u), warnings: [], message };
     },
+    sendMeetings(db, p, u) {
+      const w = mondayOf(p.weekStart);
+      db.meetings = db.meetings || [];
+      let n = 0;
+      weekData(db, w, u).slots.forEach(s => {
+        if (p.slotIds && !p.slotIds.includes(s.slotId)) return;
+        if (slotDate(w, s.day) + 'T' + s.start <= vnNow()) return;
+        if (db.meetings.some(m => m.weekStart === w && m.slotId === s.slotId) && !p.force) return;
+        if (s.type !== 'all' && !active(db, w, s.slotId).length) return;
+        db.meetings = db.meetings.filter(m => !(m.weekStart === w && m.slotId === s.slotId));
+        db.meetings.push({ weekStart: w, slotId: s.slotId, start: s.start, sentAt: vnNow(), sentBy: u.name }); n++;
+      });
+      return { week: weekData(db, w, u), warnings: [], message: 'Demo: would send ' + n + ' meeting invite(s) to Teams' };
+    },
     testTeams: () => ({ message: 'Demo: would send a test message to Teams' }),
     weekReport: (db, p, u) => weekReport(db, mondayOf(p.weekStart), u),
     sendWeekReport: (db, p, u) => Object.assign(weekReport(db, mondayOf(p.weekStart), u), { message: 'Demo: would send the week report (' + mondayOf(p.weekStart) + ') to Teams' }),
@@ -299,7 +314,7 @@ window.MockApi = (function () {
     return { week: weekData(db, p.weekStart, u), warnings: [], message: (status === 'approved' ? 'Approved ' : 'Rejected ') + ids.length + ' sign-up(s)' };
   }
 
-  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams'];
+  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings'];
 
   async function call(action, payload, token) {
     await new Promise(r => setTimeout(r, 150));
