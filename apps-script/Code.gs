@@ -471,7 +471,7 @@ function sendMeetings_(week, slotIds, force, user) {
     };
     let code = 0, note = '';
     try {
-      const resp = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true });
+      const resp = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', payload: JSON.stringify(Object.assign({ meetings: [body] }, body)), muteHttpExceptions: true });
       code = resp.getResponseCode();
       if (code >= 300) note = 'HTTP ' + code + ': ' + String(resp.getContentText()).slice(0, 200);
     } catch (e) { note = String(e.message || e).slice(0, 200); }
