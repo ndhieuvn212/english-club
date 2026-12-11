@@ -373,3 +373,4 @@ body.dragging { cursor: grabbing; }
 a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 
 .send-opt { display: inline-flex; align-items: center; gap: 6px; margin: 4px 0 8px; }
+.week-rep tr.below td { background: rgba(220, 60, 60, .05); }

@@ -158,4 +158,4 @@ Tab **Admin → Monthly review** → **Generate report** → chấm điểm → 
 
 ### Gửi báo cáo tuần lên Teams
 
-Tab **Admin** (đang xem tuần nào thì gửi tuần đó) → **📤 Send week report to Teams**: danh sách ai đăng ký mấy buổi, có mặt / vắng / chưa điểm danh, ai dưới số buổi tối thiểu.
+Tab **Admin → Weekly report** → chọn 1 ngày trong tuần → **Generate report** → xem bảng (xếp hạng, số buổi, có mặt / vắng / chưa điểm danh / sắp tới, đủ số buổi tối thiểu chưa) → **Export CSV** hoặc **📤 Send to Teams**.

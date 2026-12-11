@@ -94,6 +94,31 @@ window.MockApi = (function () {
     };
   }
 
+  // Giống weekRows_ trong Code.gs
+  function weekReport(db, w, u) {
+    const d = weekData(db, w, u), now = vnNow();
+    const slot = Object.fromEntries(d.slots.map(s => [s.slotId, s]));
+    const checked = new Set(d.attendance.map(a => a.slotId));
+    const state = r => {
+      const s = slot[r.slotId];
+      if (slotDate(w, s.day) + 'T' + s.end > now) return 'upcoming';
+      const a = d.attendance.find(t => t.slotId === r.slotId && t.email === r.email);
+      if (a) return a.present ? 'attended' : 'absent';
+      return checked.has(r.slotId) ? 'absent' : 'unchecked';
+    };
+    const blank = (email, name, team) => ({ email, name, team: team || '', n: 0, attended: 0, absent: 0, unchecked: 0, upcoming: 0 });
+    const by = {};
+    d.members.forEach(m => { by[m.email] = blank(m.email, m.name, m.team); });
+    d.registrations.filter(r => (r.status === 'pending' || r.status === 'approved') && slot[r.slotId] && slot[r.slotId].type === 'small').forEach(r => {
+      const o = by[r.email] = by[r.email] || blank(r.email, r.name);
+      o.n++; o[state(r)]++;
+    });
+    const rows = Object.values(by).sort((a, b) => b.n - a.n || a.absent - b.absent || b.attended - a.attended || String(a.name).localeCompare(String(b.name)));
+    let rank = 0, prev = null;
+    rows.forEach((r, i) => { const key = r.n + '|' + r.absent; if (key !== prev) { rank = i + 1; prev = key; } r.rank = r.n ? rank : null; });
+    return { weekStart: w, min: MIN_PER_WEEK, rows };
+  }
+
   function assertOpen(w, slot) {
     if (slotDate(w, slot.day) + 'T' + slot.start <= vnNow()) throw new Error('This session has already started or ended');
     if (w <= mondayOf(vnNow().slice(0, 10))) throw new Error('This week has started – the schedule is locked');
@@ -247,7 +272,8 @@ window.MockApi = (function () {
       }
       return { week: weekData(db, w, u), warnings: [], message };
     },
-    sendWeekReport: (db, p) => ({ message: 'Demo: would send the week report (' + mondayOf(p.weekStart) + ') to Teams' }),
+    weekReport: (db, p, u) => weekReport(db, mondayOf(p.weekStart), u),
+    sendWeekReport: (db, p, u) => Object.assign(weekReport(db, mondayOf(p.weekStart), u), { message: 'Demo: would send the week report (' + mondayOf(p.weekStart) + ') to Teams' }),
     sendReview(db, p, u) {
       const r = actions.saveReview(db, p, u);
       return Object.assign(r, { message: 'Demo: would send the ' + p.month + ' review to Teams' });
@@ -272,7 +298,7 @@ window.MockApi = (function () {
     return { week: weekData(db, p.weekStart, u), warnings: [], message: (status === 'approved' ? 'Approved ' : 'Rejected ') + ids.length + ' sign-up(s)' };
   }
 
-  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport'];
+  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport'];
 
   async function call(action, payload, token) {
     await new Promise(r => setTimeout(r, 150));

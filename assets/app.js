@@ -34,6 +34,8 @@
     move: null, // pending time change from drag & drop: { slotId, day, start, end }
     attSlot: null,
     month: vnNow().slice(0, 7),
+    repWeek: '', // week shown in the Weekly report
+    weekRep: null,
     review: null,
     busy: false,
   };
@@ -616,15 +618,13 @@
     </section>
 
       <section class="card">
-        <div class="sec-head">
-          <h3>Fewer than ${min} sessions this week (${below.length}/${d.members.length})</h3>
-          <button class="btn ok" data-act="send-week">📤 Send week report to Teams</button>
-        </div>
+        <h3>Fewer than ${min} sessions this week (${below.length}/${d.members.length})</h3>
         <div class="chips">${below.length ? below.map(m => `<span class="chip warn">${esc(m.name)} · ${counts[m.email] || 0}</span>`).join('') : '<span class="muted">Everyone has enough 👏</span>'}</div>
       </section>
 
     ${removedSec}
     ${attendanceSection()}
+    ${weekReportSection()}
     ${reviewSection()}`;
   }
 
@@ -663,6 +663,51 @@
         <tbody>${rows}</tbody>
       </table></div>
     </section>`;
+  }
+
+  function weekReportSection() {
+    const w = S.repWeek || mondayOf(nowStr().slice(0, 10));
+    const wr = S.weekRep && S.weekRep.weekStart === w ? S.weekRep : null;
+    const min = wr ? wr.min : S.data.config.MIN_PER_WEEK;
+    const medal = k => k === 1 ? '🥇' : k === 2 ? '🥈' : k === 3 ? '🥉' : '#' + k;
+    const sum = k => wr.rows.reduce((t, r) => t + r[k], 0);
+    const rows = wr ? wr.rows.map(r => `
+      <tr class="${r.n < min ? 'below' : ''}">
+        <td class="num">${r.rank ? medal(r.rank) : '–'}</td>
+        <td><b>${esc(r.name)}</b><br><small class="muted">${esc(r.team || r.email)}</small></td>
+        <td class="num">${r.n}</td>
+        <td class="num">${r.attended || '<span class="muted">0</span>'}</td>
+        <td class="num">${r.absent ? `<span class="rate bad">${r.absent}</span>` : '<span class="muted">0</span>'}</td>
+        <td class="num">${r.unchecked || '<span class="muted">0</span>'}</td>
+        <td class="num">${r.upcoming || '<span class="muted">0</span>'}</td>
+        <td>${r.n >= min ? '<span class="rate good">✓</span>' : `<span class="rate bad">⚠️ ${r.n}/${min}</span>`}</td>
+      </tr>`).join('') : '';
+    return `
+    <section class="card">
+      <div class="sec-head">
+        <div><h3>Weekly report</h3>
+          <p class="muted small">Who signed up for how many small-group sessions in a week, who attended and who was absent. Pick any day of the week.</p></div>
+        <div class="row">
+          <input type="date" value="${w}" data-act="rep-week" title="Any day of the week">
+          <button class="btn" data-act="load-week-rep">Generate report</button>
+          ${wr ? '<button class="btn ghost" data-act="export-week-rep">Export CSV</button><button class="btn ok" data-act="send-week">📤 Send to Teams</button>' : ''}
+        </div>
+      </div>
+      ${wr ? `<p class="small">Week <b>${dm(w)} – ${dm(addDays(w, 6))}</b>: ${wr.rows.filter(r => r.n).length}/${wr.rows.length} members signed up · ${sum('n')} sign-ups · ${sum('attended')} attended · ${sum('absent')} absent · <b>${wr.rows.filter(r => r.n < min).length}</b> below ${min} sessions</p>
+      <div class="table-wrap"><table class="review week-rep">
+        <thead><tr><th>#</th><th>Member</th><th>Sessions</th><th>Attended</th><th>Absent</th><th>Not checked</th><th>Upcoming</th><th>≥${min} / week</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>` : '<p class="muted">Pick a week and click “Generate report”.</p>'}
+    </section>`;
+  }
+
+  function exportWeekReport() {
+    const wr = S.weekRep;
+    const head = ['weekStart', 'rank', 'email', 'name', 'team', 'n', 'attended', 'absent', 'unchecked', 'upcoming'];
+    const csv = [head.join(',').replace(',n,', ',sessions,')].concat(wr.rows.map(r => head.map(h => `"${String(h === 'weekStart' ? wr.weekStart : r[h] == null ? '' : r[h]).replace(/"/g, '""')}"`).join(','))).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' }));
+    a.download = `english-club-week-${wr.weekStart}.csv`;
+    a.click();
   }
 
   function reviewSection() {
@@ -806,9 +851,15 @@
         S.review = r; toast(r.message || 'Sent', 'ok');
       } catch (e) { handleErr(e); } finally { setBusy(false); render(); }
     },
-    'send-week': () => {
-      if (!confirm(`Send the report for week ${dm(S.data.weekStart)} – ${dm(addDays(S.data.weekStart, 6))} to the Teams channel?\nIt lists who signed up for how many sessions, who attended and who was absent.`)) return;
-      mutate('sendWeekReport', {});
+    'load-week-rep': async () => {
+      const w = S.repWeek || mondayOf(nowStr().slice(0, 10));
+      try { setBusy(true); S.weekRep = await api('weekReport', { weekStart: w }); } catch (e) { handleErr(e); } finally { setBusy(false); render(); }
+    },
+    'export-week-rep': () => exportWeekReport(),
+    'send-week': async () => {
+      const w = S.weekRep.weekStart;
+      if (!confirm(`Send the report for week ${dm(w)} – ${dm(addDays(w, 6))} to the Teams channel?\nIt lists who signed up for how many sessions, who attended and who was absent.`)) return;
+      try { setBusy(true); const r = await api('sendWeekReport', { weekStart: w }); S.weekRep = r; toast(r.message || 'Sent', 'ok'); } catch (e) { handleErr(e); } finally { setBusy(false); render(); }
     },
     'export-review': exportReview,
   };
@@ -828,6 +879,7 @@
     if (act === 'att') mutate('setAttendance', { slotId: S.attSlot, email: el.dataset.email, present: el.checked });
     else if (act === 'att-slot') { S.attSlot = el.value; render(); }
     else if (act === 'month') { S.month = el.value; render(); }
+    else if (act === 'rep-week') { S.repWeek = el.value ? mondayOf(el.value) : ''; render(); }
     else if (act === 'csv' && el.files[0]) {
       try {
         const records = await parseAttendanceCsv(el.files[0]);

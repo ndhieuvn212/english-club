@@ -46,7 +46,7 @@ const DEFAULT_SLOTS = [
   ['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE'],
 ];
 
-const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport'];
+const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport'];
 
 /* =============================================================
  * Setup & triggers (chạy tay trong editor)
@@ -359,10 +359,15 @@ const ACTIONS = {
   },
 
   // Gửi báo cáo của 1 tuần (ai đăng ký mấy buổi, có mặt / vắng) lên Teams channel.
+  weekReport(p, user) {
+    const week = validWeek_(p.weekStart, true);
+    return { weekStart: week, min: Number(cfg_().MIN_PER_WEEK || 2), rows: weekRows_(week, user) };
+  },
+
   sendWeekReport(p, user) {
     const week = validWeek_(p.weekStart, true);
     postTeamsCard_(weekCard_(week, user));
-    return { message: 'Sent the week report (' + week + ') to Teams ✓' };
+    return { weekStart: week, min: Number(cfg_().MIN_PER_WEEK || 2), rows: weekRows_(week, user), message: 'Sent the week report (' + week + ') to Teams ✓' };
   },
 };
 
@@ -376,10 +381,10 @@ function postTeamsCard_(card) {
   if (resp.getResponseCode() >= 300) throw new Error('Teams did not accept the message (HTTP ' + resp.getResponseCode() + ') – check TEAMS_WEBHOOK_URL');
 }
 
-/** Adaptive card cho 1 tuần – cùng cách tính với bảng "Who's signed up" trên web. */
-function weekCard_(week, user) {
+/** Số liệu 1 tuần cho từng thành viên – cùng cách tính với bảng "Who's signed up" trên web. */
+function weekRows_(week, user) {
   const d = weekData_(week, user);
-  const min = d.config.MIN_PER_WEEK, now = nowVN_();
+  const now = nowVN_();
   const slot = {};
   d.slots.forEach(s => { slot[s.slotId] = s; });
   const checked = {};
@@ -391,13 +396,23 @@ function weekCard_(week, user) {
     if (a) return a.present ? 'attended' : 'absent';
     return checked[r.slotId] ? 'absent' : 'unchecked';
   };
+  const blank = (email, name, team) => ({ email, name, team: team || '', n: 0, attended: 0, absent: 0, unchecked: 0, upcoming: 0 });
   const by = {};
-  d.members.forEach(m => { by[m.email] = { name: m.name, n: 0, attended: 0, absent: 0, upcoming: 0, unchecked: 0 }; });
+  d.members.forEach(m => { by[m.email] = blank(m.email, m.name, m.team); });
   d.registrations.filter(r => (r.status === 'pending' || r.status === 'approved') && slot[r.slotId] && slot[r.slotId].type === 'small').forEach(r => {
-    const o = by[r.email] = by[r.email] || { name: r.name, n: 0, attended: 0, absent: 0, upcoming: 0, unchecked: 0 };
-    o.n++; o[state(r)] = (o[state(r)] || 0) + 1;
+    const o = by[r.email] = by[r.email] || blank(r.email, r.name);
+    o.n++; o[state(r)]++;
   });
   const rows = Object.keys(by).map(k => by[k]).sort((a, b) => b.n - a.n || a.absent - b.absent || b.attended - a.attended || String(a.name).localeCompare(String(b.name)));
+  let rank = 0, prev = null;
+  rows.forEach((r, i) => { const key = r.n + '|' + r.absent; if (key !== prev) { rank = i + 1; prev = key; } r.rank = r.n ? rank : null; });
+  return rows;
+}
+
+/** Adaptive card cho 1 tuần. */
+function weekCard_(week, user) {
+  const min = Number(cfg_().MIN_PER_WEEK || 2);
+  const rows = weekRows_(week, user);
   const medal = ['🥇', '🥈', '🥉'];
   const sum = k => rows.reduce((t, r) => t + (r[k] || 0), 0);
   const below = rows.filter(r => r.n < min).length;
@@ -409,7 +424,7 @@ function weekCard_(week, user) {
     if (r.upcoming) parts.push(r.upcoming + ' upcoming');
     if (r.unchecked) parts.push(r.unchecked + ' not checked');
     if (r.n < min) parts.push('⚠️ below ' + min);
-    return { title: (r.n && i < 3 ? medal[i] + ' ' : r.n ? (i + 1) + '. ' : '– ') + r.name, value: parts.join(' · ') };
+    return { title: (r.rank ? (medal[r.rank - 1] || r.rank + '.') + ' ' : '– ') + r.name, value: parts.join(' · ') };
   });
   return {
     $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', type: 'AdaptiveCard', version: '1.4', msteams: { width: 'Full' },
