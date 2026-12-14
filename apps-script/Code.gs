@@ -38,6 +38,7 @@ const DEFAULT_CONFIG = [
   ['TEAMS_NOTIFY', 'register,cancel,approve,reject,move', 'Các sự kiện gửi lên Teams channel, cách nhau bằng dấu phẩy'],
   ['MEETING_FLOW_URL', '', 'URL của flow Power Automate "English Club – Create meetings" (tự tạo cuộc họp Teams cho từng buổi). Để trống = tắt'],
   ['MEETING_TIMES', 'local', 'Giờ gửi sang flow: local = giờ VN (flow chọn múi giờ UTC+07 / SE Asia); utc = giờ UTC (flow chọn múi giờ UTC)'],
+  ['ADMIN_PASSWORD', '', 'Mật khẩu riêng cho tài khoản admin/tutor (thành viên vẫn đăng nhập bằng tên). Để trống = admin đăng nhập bằng tên như mọi người'],
   ['ATTEND_FLOW_URL', '', 'URL của flow Power Automate "English Club – Get attendance" (đọc danh sách người đã vào họp từ Teams). Để trống = tắt nút "Get from Teams"'],
   ['MESSAGE_FLOW_URL', '', 'URL của flow Power Automate "English Club – Send message" (gửi góp ý vào chat Teams của từng người). Để trống = tắt nút gửi Teams'],
   ['AUTO_SEND_MEETINGS', 'false', 'true = 00:05 thứ Hai tự gửi lời mời họp Teams cho cả tuần (cần chạy setupMeetingTrigger 1 lần)'],
@@ -176,10 +177,15 @@ function json_(o) {
 const ACTIONS = {
   // Đăng nhập: tên đăng nhập = tên trong sheet Members, mật khẩu cũng là tên đó.
   // So khớp không phân biệt hoa/thường, có dấu/không dấu.
+  // Admin/tutor: nếu Config có ADMIN_PASSWORD thì phải nhập đúng mật khẩu đó (phân biệt hoa/thường).
   login(p) {
     const key = nameKey_(p.name);
     const found = rows_('Members').filter(m => m.name && isActive_(m) && nameKey_(m.name) === key);
-    if (!key || found.length !== 1 || nameKey_(p.password) !== key) {
+    const isAdm = found.length === 1 && (lc_(found[0].role) === 'admin' || lc_(found[0].role) === 'tutor');
+    const adminPw = isAdm ? String(cfg_().ADMIN_PASSWORD || '').trim() : '';
+    if (isAdm && !adminPw) ensureConfigKeys_();
+    const pwOk = adminPw ? String(p.password || '') === adminPw : nameKey_(p.password) === key;
+    if (!key || found.length !== 1 || !pwOk) {
       Utilities.sleep(800);
       throw new Error(found.length > 1 ? 'Several members share this name – ask an admin to fix the names in the Members sheet' : 'Wrong name or password');
     }
