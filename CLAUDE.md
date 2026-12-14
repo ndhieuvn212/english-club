@@ -7,6 +7,7 @@ Static site (GitHub Pages) + Google Apps Script backend bound to a Google Sheet.
 - `assets/config.js`: API URL of the Apps Script web app (empty = demo mode with mock data).
 - `apps-script/Code.gs`: the backend. Data and settings live in the Sheet (`Config`, `Members`, `Slots`, `Registrations`, `Feedback`, `SessionReports`, `WeeklyProgress`, …).
 - `.claude/skills/english-feedback/`: turns a Teams transcript into session summaries, per-member feedback and weekly notes.
+- `SETUP.md`: setting the project up on a new machine.
 - `transcripts/`: meeting transcripts. Private and git-ignored: never commit or upload them.
 
 ## Working rules
