@@ -95,6 +95,8 @@
 
   /* ---------- derived ---------- */
   const isAdmin = () => S.user && S.user.role === 'admin';
+  /* Tutor = admin who is not one of the learners (no sign-ups, no personal feedback) */
+  const isTutor = () => isAdmin() && S.data && !(S.data.members || []).some(m => m.email === S.user.email);
   const nowStr = () => (S.data && S.data.now) || vnNow();
   const slotById = id => S.data.slots.find(s => s.slotId === id);
   const slotDate = s => addDays(S.data.weekStart, DAYS.indexOf(s.day));
@@ -134,6 +136,7 @@
   function render() {
     const app = $('#app');
     if (!S.token) { app.innerHTML = loginView(); $('#modal-root').innerHTML = ''; return; }
+    if (S.data && isTutor() && S.tab === 'feedback') S.tab = 'calendar';
     app.innerHTML = headerView() + (S.data ? (tabsView() + (S.tab === 'feedback' ? myFeedbackView() : weekBar() + (S.tab === 'admin' && isAdmin() ? adminView() : calendarView()))) : '<div class="card loading">Loading…</div>');
     $('#modal-root').innerHTML = !S.data ? '' : S.move ? moveView() : S.modal ? modalView() : '';
   }
@@ -176,7 +179,7 @@
     return `
     <nav class="tabs">
       <button class="${S.tab === 'calendar' ? 'on' : ''}" data-act="tab" data-tab="calendar">Calendar</button>
-      <button class="${S.tab === 'feedback' ? 'on' : ''}" data-act="tab" data-tab="feedback">📝 My feedback</button>
+      ${isTutor() ? '' : `<button class="${S.tab === 'feedback' ? 'on' : ''}" data-act="tab" data-tab="feedback">📝 My feedback</button>`}
       ${isAdmin() ? `<button class="${S.tab === 'admin' ? 'on' : ''}" data-act="tab" data-tab="admin">Admin ${pending ? `<span class="badge">${pending}</span>` : ''}</button>` : ''}
     </nav>`;
   }
@@ -347,7 +350,7 @@
     const work = H0 <= 9 && H1 >= 18
       ? `<div class="work" style="top:${(9 - H0) * ROW}px;height:${9 * ROW}px"><b>WORKING HOURS</b><span>09:00–18:00</span></div>` : '';
     return `
-    ${myPanel()}
+    ${isTutor() ? '' : myPanel()}
     <section class="card cal-card">
       ${isAdmin() ? '<p class="muted small drag-hint">✋ Tutors &amp; admins: drag a session to move it, or drag its bottom edge to change the end time.</p>' : ''}
       <div class="legend">
@@ -356,7 +359,7 @@
         <span><i class="sw mid"></i>Almost full</span>
         <span><i class="sw full"></i>Full</span>
         <span><i class="sw all"></i>All Members</span>
-        <span><i class="sw mine"></i>Your sessions</span>
+        ${isTutor() ? '' : '<span><i class="sw mine"></i>Your sessions</span>'}
       </div>
       <div class="cal-scroll">
         <div class="cal">
