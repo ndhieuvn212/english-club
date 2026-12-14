@@ -33,6 +33,7 @@
     modal: null,
     move: null, // pending time change from drag & drop: { slotId, day, start, end }
     attSlot: null,
+    teamsAtt: null, // result of "Get from Teams" (Admin › Attendance)
     month: vnNow().slice(0, 7),
     repWeek: '', // week shown in the Weekly report
     weekRep: null,
@@ -848,17 +849,48 @@
     return `
     <section class="card">
       <div class="sec-head">
-        <div><h3>Attendance</h3><p class="muted small">Tick each person by hand, or import an attendance file (.csv) – e.g. the <i>Attendance report</i> downloaded from Teams.</p></div>
+        <div><h3>Attendance</h3><p class="muted small">Tick each person by hand, click <b>Get from Teams</b> (who joined the call, after the meeting), or import an attendance file (.csv) – e.g. the <i>Attendance report</i> downloaded from Teams.</p></div>
         <div class="row">
           <select data-act="att-slot">${slots.map(x => `<option value="${x.slotId}" ${x.slotId === S.attSlot ? 'selected' : ''}>${esc(x.label)} · ${x.day} ${dm(slotDate(x))} ${x.start}</option>`).join('')}</select>
+          ${s && d.meetingLinks && d.meetingLinks[s.slotId] && isPast(s) ? '<button class="btn" data-act="att-teams">Get from Teams</button>' : ''}
           <label class="btn">Import CSV<input type="file" accept=".csv,.txt,text/csv" data-act="csv" hidden></label>
         </div>
       </div>
+      ${teamsAttView(s)}
       <div class="table-wrap"><table>
         <thead><tr><th>Member</th><th>Duration</th><th>Source</th><th>Present</th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
     </section>`;
+  }
+
+  // Result of "Get from Teams" for the picked session: who joined the call (no minutes). Nothing is saved until Apply.
+  function teamsAttView(s) {
+    const t = S.teamsAtt;
+    if (!s || !t || t.slotId !== s.slotId || t.week !== S.data.weekStart) return '';
+    if (t.waiting) return '<p class="small muted">⏳ Asking Teams who joined the call… (this takes up to a minute)</p>';
+    if (!t.calls) return '<p class="small muted">Teams has no finished call for this meeting yet. Try again after the meeting has ended.</p>';
+    return `<div class="fb-card"><h4>Teams: ${t.present.length} joined the call</h4>
+      <p class="small">${t.present.length ? t.present.map(x => esc(x.name)).join(', ') : 'Nobody from the member list joined.'}</p>
+      ${t.unknown.length ? `<p class="small muted">Not in the member list (ignored): ${t.unknown.map(esc).join(', ')}</p>` : ''}
+      <p class="small muted">Apply marks these people present and everyone else signed up for this session absent. Teams does not give minutes, so the ${'≥'} minutes rule is not used.</p>
+      <div class="row"><button class="btn primary" data-act="att-teams-apply">Apply</button> <button class="btn" data-act="att-teams-close">Cancel</button></div></div>`;
+  }
+
+  async function getTeamsAttendance() {
+    const slotId = S.attSlot, week = S.data.weekStart;
+    S.teamsAtt = { slotId, week, waiting: true };
+    try {
+      setBusy(true); render();
+      const req = await api('fetchTeamsAttendance', { weekStart: week, slotId });
+      for (let i = 0; i < 24; i++) {
+        await new Promise(r => setTimeout(r, 5000));
+        const r = await api('teamsAttendancePreview', { weekStart: week, slotId, since: req.requestedAt });
+        if (r.found) { S.teamsAtt = Object.assign({ slotId, week }, r); return; }
+      }
+      S.teamsAtt = null;
+      toast('Teams did not answer in time – check the flow "English Club – Get attendance" in Power Automate', 'err');
+    } catch (e) { S.teamsAtt = null; handleErr(e); } finally { setBusy(false); render(); }
   }
 
   function weekReportSection() {
@@ -993,6 +1025,9 @@
       document.querySelectorAll(`[data-fb="${id}"]`).forEach(x => { item[x.dataset.k] = x.dataset.k === 'summary' ? x.value.trim() : x.value.split('\n').map(t => t.trim()).filter(Boolean); });
       mutate('saveFeedback', { items: [item] });
     },
+    'att-teams': () => getTeamsAttendance(),
+    'att-teams-apply': async () => { const t = S.teamsAtt; const r = await mutate('applyTeamsAttendance', { slotId: t.slotId }); if (r) S.teamsAtt = null; render(); },
+    'att-teams-close': () => { S.teamsAtt = null; render(); },
     'fb-publish': el => mutate('publishFeedback', { ids: [el.dataset.id], publish: el.dataset.on === '1' }),
     'fb-publish-all': () => {
       const ids = (S.data.feedback || []).filter(f => f.status !== 'published').map(f => f.id);
@@ -1124,7 +1159,7 @@
     const el = e.target;
     const act = el.dataset && el.dataset.act;
     if (act === 'att') mutate('setAttendance', { slotId: S.attSlot, email: el.dataset.email, present: el.checked });
-    else if (act === 'att-slot') { S.attSlot = el.value; render(); }
+    else if (act === 'att-slot') { S.attSlot = el.value; S.teamsAtt = null; render(); }
     else if (act === 'fb-slot') { S.fbSlot = el.value; render(); }
     else if (act === 'fb-file' && el.files[0]) { importFb(await el.files[0].text()); }
     else if (act === 'month') { S.month = el.value; render(); }

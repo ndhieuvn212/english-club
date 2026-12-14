@@ -21,6 +21,7 @@ const SHEETS = {
   SlotOverrides: ['weekStart', 'slotId', 'scope', 'day', 'start', 'end', 'updatedBy', 'updatedAt', 'off'],
   Meetings: ['weekStart', 'slotId', 'subject', 'start', 'end', 'attendees', 'sentAt', 'sentBy', 'status', 'note'],
   MeetingLinks: ['weekStart', 'slotId', 'joinUrl', 'subject', 'createdAt'],
+  TeamsAttendance: ['weekStart', 'slotId', 'members', 'events', 'fetchedAt'],
   Feedback: ['id', 'weekStart', 'slotId', 'email', 'name', 'minutes', 'turns', 'summary', 'good', 'improve', 'tips', 'status', 'createdBy', 'createdAt', 'updatedAt', 'publishedAt'],
   MonthlyReview: ['month', 'email', 'name', 'team', 'registered', 'approved', 'attended', 'attendanceRate', 'weeksMetTarget', 'weeks', 'rating', 'comment', 'reviewedBy', 'updatedAt'],
 };
@@ -35,6 +36,7 @@ const DEFAULT_CONFIG = [
   ['TEAMS_NOTIFY', 'register,cancel,approve,reject,move', 'Các sự kiện gửi lên Teams channel, cách nhau bằng dấu phẩy'],
   ['MEETING_FLOW_URL', '', 'URL của flow Power Automate "English Club – Create meetings" (tự tạo cuộc họp Teams cho từng buổi). Để trống = tắt'],
   ['MEETING_TIMES', 'local', 'Giờ gửi sang flow: local = giờ VN (flow chọn múi giờ UTC+07 / SE Asia); utc = giờ UTC (flow chọn múi giờ UTC)'],
+  ['ATTEND_FLOW_URL', '', 'URL của flow Power Automate "English Club – Get attendance" (đọc danh sách người đã vào họp từ Teams). Để trống = tắt nút "Get from Teams"'],
   ['AUTO_SEND_MEETINGS', 'false', 'true = 00:05 thứ Hai tự gửi lời mời họp Teams cho cả tuần (cần chạy setupMeetingTrigger 1 lần)'],
 ];
 
@@ -52,7 +54,7 @@ const DEFAULT_SLOTS = [
   ['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE'],
 ];
 
-const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback'];
+const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback', 'fetchTeamsAttendance', 'teamsAttendancePreview', 'applyTeamsAttendance'];
 
 /* =============================================================
  * Setup & triggers (chạy tay trong editor)
@@ -265,6 +267,49 @@ const ACTIONS = {
         if (upsertAttendance_(week, slot, rec.email, rec.minutes, 'csv', null)) n++;
       });
       return { week: weekData_(week, user), warnings: [], message: 'Imported ' + n + ' members from the file' };
+    });
+  },
+
+  // Nút "Get from Teams": gửi chatId của cuộc họp sang flow; flow đọc thành viên + sự kiện cuộc gọi rồi ghi 1 dòng vào sheet TeamsAttendance.
+  fetchTeamsAttendance(p, user) {
+    const url = String(cfg_().ATTEND_FLOW_URL || '').trim();
+    sheet_('TeamsAttendance');
+    if (!url) { ensureConfigKeys_(); throw new Error('Getting attendance from Teams is not set up yet – paste the flow URL as ATTEND_FLOW_URL in the Config sheet'); }
+    const test = p.test === true;
+    const week = test ? 'test' : validWeek_(p.weekStart, true);
+    const joinUrl = test ? String(p.joinUrl || '') : meetingLinks_(week)[p.slotId];
+    const chatId = chatIdFromJoinUrl_(joinUrl);
+    if (!chatId) throw new Error('This session has no Teams meeting link yet');
+    const req = stamp_(); // flow ghi lại giá trị này vào cột fetchedAt → biết kết quả nào là của lần bấm này
+    const resp = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      payload: JSON.stringify({ weekStart: week, slotId: String(p.slotId), chatId: chatId, requestedAt: req }) });
+    if (resp.getResponseCode() >= 300) throw new Error('The flow did not accept the request (HTTP ' + resp.getResponseCode() + ') – check ATTEND_FLOW_URL');
+    return { requestedAt: req };
+  },
+
+  // Đọc kết quả mới nhất flow đã ghi (không ghi gì vào Attendance).
+  teamsAttendancePreview(p) {
+    return teamsAttendance_(String(p.weekStart || ''), String(p.slotId || ''), p.since);
+  },
+
+  // Đánh dấu có mặt / vắng theo kết quả Teams: ai đã vào cuộc gọi = có mặt (không có số phút).
+  applyTeamsAttendance(p, user) {
+    return withLock_(() => {
+      const week = validWeek_(p.weekStart, true);
+      const slot = slotAt_(week, p.slotId);
+      if (!slot) throw new Error('Session not found');
+      const r = teamsAttendance_(week, slot.slotId, null);
+      if (!r.found) throw new Error('No result from Teams yet – click "Get from Teams" first');
+      if (!r.calls) throw new Error('Teams has no finished call for this meeting yet');
+      const d = weekData_(week, Object.assign({}, user, { role: 'admin' }));
+      const expected = slot.type === 'all' ? d.members.map(m => m.email)
+        : d.registrations.filter(x => x.slotId === String(slot.slotId) && (x.status === 'approved' || x.status === 'pending')).map(x => x.email);
+      const present = r.present.map(x => x.email);
+      let yes = 0, no = 0;
+      present.forEach(e => { if (upsertAttendance_(week, slot, e, null, 'teams', true)) yes++; });
+      expected.filter(e => present.indexOf(e) < 0).forEach(e => { if (upsertAttendance_(week, slot, e, null, 'teams', false)) no++; });
+      return { week: weekData_(week, user), warnings: r.unknown.length ? ['Not in the member list: ' + r.unknown.join(', ')] : [],
+        message: 'Attendance from Teams: ' + yes + ' present, ' + no + ' absent' };
     });
   },
 
@@ -596,6 +641,47 @@ function meetingLinks_(week) {
   rows_('Meetings').forEach(r => { if (lc_(r.status) === 'link') take(r.weekStart, r.slotId, r.note); });
   if (SpreadsheetApp.getActive().getSheetByName('MeetingLinks')) rows_('MeetingLinks').forEach(r => take(r.weekStart, r.slotId, r.joinUrl));
   return out;
+}
+
+/** "19:meeting_…@thread.v2" (= id chat của cuộc họp) lấy từ link Join. */
+function chatIdFromJoinUrl_(url) {
+  let u = String(url || '');
+  try { u = decodeURIComponent(u); } catch (e) { /* giữ nguyên */ }
+  const m = u.match(/19:meeting_[A-Za-z0-9_-]+@thread\.v2/);
+  return m ? m[0] : '';
+}
+
+/**
+ * Kết quả mới nhất trong sheet TeamsAttendance cho 1 buổi.
+ * members = JSON thành viên chat (userId, email); events = JSON eventDetail của các tin nhắn trong chat.
+ * Người có mặt = người có trong callParticipants của sự kiện "call ended".
+ */
+function teamsAttendance_(week, slotId, since) {
+  const rows = SpreadsheetApp.getActive().getSheetByName('TeamsAttendance')
+    ? rows_('TeamsAttendance').filter(r => String(r.weekStart) === week && String(r.slotId) === slotId) : [];
+  const row = rows[rows.length - 1];
+  if (!row || (since && String(row.fetchedAt) < String(since))) return { found: false };
+  const parse = v => { try { const x = JSON.parse(String(v || '[]')); return Array.isArray(x) ? x : []; } catch (e) { return []; } };
+  const idToEmail = {};
+  parse(row.members).forEach(m => { if (m && m.userId) idToEmail[m.userId] = lc_(m.email || ''); });
+  const ids = {};
+  let calls = 0;
+  parse(row.events).forEach(ev => {
+    if (!ev || String(ev['@odata.type'] || '').indexOf('callEndedEventMessageDetail') < 0) return;
+    calls++;
+    (ev.callParticipants || []).forEach(cp => { const u = cp && cp.participant && cp.participant.user; if (u && u.id) ids[u.id] = true; });
+  });
+  const cfg = cfg_();
+  const byEmail = {};
+  rows_('Members').forEach(m => { byEmail[lc_(m.email)] = m; byEmail[inviteEmail_(m, cfg)] = m; });
+  const present = [], unknown = [];
+  Object.keys(ids).forEach(id => {
+    const e = idToEmail[id];
+    const m = e && byEmail[e];
+    if (m) { if (!present.some(x => x.email === lc_(m.email))) present.push({ email: lc_(m.email), name: m.name }); }
+    else unknown.push(e || id);
+  });
+  return { found: true, fetchedAt: row.fetchedAt, calls: calls, present: present, unknown: unknown };
 }
 
 /** Buổi nào đang ở trạng thái "đã gửi" (lần gửi thành công gần nhất, chưa bị reset). */
