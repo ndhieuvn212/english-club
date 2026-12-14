@@ -40,6 +40,7 @@
     review: null,
     fb: null, // my published feedback (all weeks)
     fbSlot: null, // session picked in Admin › Feedback
+    prog: null, // weekly progress data (Admin › Weekly progress)
     busy: false,
   };
 
@@ -216,7 +217,13 @@
           <h4>${esc(f.label || f.slotId)} · ${f.day ? DL[f.day] + ' ' : ''}${dm(f.date || f.weekStart)}/${String(f.date || f.weekStart).slice(0, 4)} <small class="muted">${fbStats(f)}</small></h4>
           ${fbBody(f)}
         </div>`).join('') : '<p class="muted">No feedback yet. After a session, the tutor reviews the meeting transcript and your notes will appear here.</p>'}
-    </section>`;
+    </section>
+    ${(S.fb.weekly || []).length ? `<section class="card">
+      <div class="sec-head"><div><h3>📊 My weeks in review</h3><p class="muted small">At the end of each week the tutor looks back at your notes: what got better and what to focus on next.</p></div></div>
+      ${S.fb.weekly.map(w => `<div class="fb-card mine"><h4>Week ${dm(w.weekStart)} – ${dm(addDays(w.weekStart, 6))}/${String(w.weekStart).slice(0, 4)}</h4>
+        ${w.summary ? `<p class="fb-sum">${esc(w.summary)}</p>` : ''}
+        <div class="fb-cols">${fbList('📈 What got better', 'good', w.improved)}${fbList('🎯 Focus for next week', 'tip', w.focus)}</div></div>`).join('')}
+    </section>` : ''}`;
   }
 
   function feedbackSection() {
@@ -226,11 +233,18 @@
     if (!S.fbSlot || !slotById(S.fbSlot)) S.fbSlot = ((all[0] && slotById(all[0].slotId)) || slots.filter(isPast).pop() || slots[0] || {}).slotId;
     const list = all.filter(f => f.slotId === S.fbSlot);
     const drafts = all.filter(f => f.status !== 'published');
+    const slotNow = slotById(S.fbSlot) || {};
+    const rep = (d.reports || []).find(r => r.slotId === S.fbSlot) || { summary: '', support: [] };
+    const signed = slotNow.type === 'all' ? d.members.length : activeRegs(S.fbSlot).length;
+    const attRows = (d.attendance || []).filter(a => a.slotId === S.fbSlot);
+    const joined = attRows.filter(a => a.present).length;
+    const unsent = list.filter(f => !f.sentAt).map(f => f.id);
+    const sentChip = f => f.sentAt ? `<span class="chip approved" title="Sent in Teams ${esc(f.sentAt)}">📨 Sent ${esc(String(f.sentAt).slice(8, 10) + '/' + String(f.sentAt).slice(5, 7) + ' ' + String(f.sentAt).slice(11, 16))}</span>` : '';
     const ta = (f, k, rows) => `<textarea rows="${rows}" data-fb="${f.id}" data-k="${k}" placeholder="One point per line">${esc((f[k] || []).join('\n'))}</textarea>`;
     const cards = list.length ? list.map(f => `
       <div class="fb-card edit ${f.status}">
         <div class="fb-top"><h4>${esc(f.name)} <small class="muted">${fbStats(f)}</small></h4>
-          <span class="chip ${f.status === 'published' ? 'approved' : 'pending'}">${f.status === 'published' ? '✓ Published' : 'Draft – only admins see it'}</span></div>
+          <span class="row">${sentChip(f)}<span class="chip ${f.status === 'published' ? 'approved' : 'pending'}">${f.status === 'published' ? '✓ Published' : 'Draft – only admins see it'}</span></span></div>
         <label>Summary<input data-fb="${f.id}" data-k="summary" value="${esc(f.summary)}" placeholder="One friendly sentence"></label>
         <div class="fb-edit">
           <label>✅ Did well${ta(f, 'good', 3)}</label>
@@ -240,19 +254,32 @@
         <div class="row">
           <button class="btn sm" data-act="fb-save" data-id="${f.id}">💾 Save</button>
           ${f.status === 'published' ? `<button class="btn sm" data-act="fb-publish" data-id="${f.id}" data-on="0">↩ Unpublish</button>` : `<button class="btn ok sm" data-act="fb-publish" data-id="${f.id}" data-on="1">✓ Publish</button>`}
+          <button class="btn primary sm" data-act="fb-send" data-id="${f.id}" data-name="${esc(f.name)}">📨 ${f.sentAt ? 'Send again' : 'Send in Teams'}</button>
           <button class="btn danger ghost sm" data-act="fb-delete" data-id="${f.id}">Delete</button>
         </div>
       </div>`).join('') : '<p class="muted">No feedback for this session yet. Import the file Claude prepared from the meeting transcript (see the steps below).</p>';
     return `
     <section class="card">
       <div class="sec-head">
-        <div><h3>📝 Learning feedback</h3><p class="muted small">Per-member notes from the meeting transcript. Imported feedback starts as a <b>draft</b>; check and edit it, then publish – members only see published feedback.</p></div>
+        <div><h3>📝 Session report</h3><p class="muted small">For each session: who joined, what the group needs help with, and notes for each member from the meeting transcript. Imported notes start as a <b>draft</b>; check and edit them, then publish or <b>📨 send them in Teams</b> (sending also publishes).</p></div>
         <div class="row">
           <select data-act="fb-slot">${slots.map(x => { const n = all.filter(f => f.slotId === x.slotId).length; return `<option value="${x.slotId}" ${x.slotId === S.fbSlot ? 'selected' : ''}>${esc(x.label)} · ${x.day} ${dm(slotDate(x))} ${x.start}${n ? ' (' + n + ')' : ''}</option>`; }).join('')}</select>
           <label class="btn">📥 Import file (.json)<input type="file" accept=".json,application/json" data-act="fb-file" hidden></label>
           ${drafts.length ? `<button class="btn ok" data-act="fb-publish-all">✓ Publish ${drafts.length} draft(s) this week</button>` : ''}
         </div>
       </div>
+      <div class="stats rep-stats">
+        <div><small>Signed up</small><b>${signed}</b></div>
+        <div><small>Joined</small><b>${attRows.length ? joined : '–'}</b>${attRows.length ? '' : '<small class="muted">no attendance yet</small>'}</div>
+        <div><small>Notes</small><b>${list.length}</b>${list.length ? `<small class="muted">${list.filter(f => f.sentAt).length} sent in Teams</small>` : ''}</div>
+      </div>
+      <div class="rep-sum">
+        <h4>🧭 Session summary</h4>
+        <label>How the session went<textarea rows="2" id="rep-summary" placeholder="2–3 sentences: what the group talked about, what went well">${esc(rep.summary)}</textarea></label>
+        <label>What the group needs help with<textarea rows="3" id="rep-support" placeholder="One point per line – e.g. past tense of irregular verbs">${esc((rep.support || []).join('\n'))}</textarea></label>
+        <div class="row"><button class="btn sm" data-act="rep-save">💾 Save summary</button>${rep.updatedAt ? `<small class="muted">Saved ${esc(rep.updatedAt)} by ${esc(rep.updatedBy || '')}</small>` : ''}</div>
+      </div>
+      ${list.length ? `<div class="row rep-actions"><h4>👤 Notes for each member</h4>${unsent.length ? `<button class="btn primary sm" data-act="fb-send-all" data-ids="${unsent.join(',')}">📨 Send ${unsent.length} unsent in Teams</button>` : ''}</div>` : ''}
       ${cards}
       <details class="fb-help"><summary>How to make feedback from a Teams meeting</summary>
         <ol class="small">
@@ -279,7 +306,9 @@
     let items;
     try { items = fbItemsFromJson(text); } catch (e) { return toast('That is not valid JSON: ' + e.message, 'err'); }
     if (!items.length) return toast('No feedback items found in the file', 'warn');
-    const r = await mutate('saveFeedback', { items });
+    let report = null;
+    try { const j = JSON.parse(text); if (j && !Array.isArray(j) && j.report) report = j.report; } catch (e) { /* already checked */ }
+    const r = await mutate('saveFeedback', Object.assign({ items }, report ? { report, slotId: String(items[0].slotId), weekStart: items[0].weekStart } : {}));
     if (!r) return;
     if (items[0] && items[0].weekStart && mondayOf(items[0].weekStart) !== S.data.weekStart) toast('Saved for week ' + dm(mondayOf(items[0].weekStart)) + ' – switch to that week to see it', 'warn');
     else if (items[0]) { S.fbSlot = String(items[0].slotId); render(); }
@@ -824,6 +853,7 @@
     ${removedSec}
     ${attendanceSection()}
     ${feedbackSection()}
+    ${progressSection()}
     ${weekReportSection()}
     ${reviewSection()}`;
   }
@@ -1018,6 +1048,86 @@
     setTimeout(() => el.remove(), type === 'warn' || type === 'err' ? 6500 : 3500);
   }
 
+  /* ---------- weekly progress (Sunday review) ---------- */
+  function progressSection() {
+    const d = S.data;
+    const isSun = nowStr().slice(0, 10) === addDays(d.weekStart, 6);
+    const P = S.prog && S.prog.weekStart === d.weekStart ? S.prog : null;
+    const head = `
+      <div class="sec-head">
+        <div><h3>📊 Weekly progress</h3><p class="muted small">End of the week (Sunday): for each member, the sessions they joined, the notes from this week next to last week's focus, and a short week-in-review note – what got better and what to focus on next week. No scores or rankings. Send each note in Teams when it looks right.</p></div>
+        <div class="row"><button class="btn ${isSun ? 'primary' : ''}" data-act="prog-load">${P ? '↻ Refresh' : '📊 Open weekly progress'}</button></div>
+      </div>`;
+    if (!P) return `<section class="card">${head}</section>`;
+    const lbl = id => (slotById(id) || {}).label || id;
+    const people = P.people.slice().sort((a, b) => a.name.localeCompare(b.name));
+    const notes = people.map(p => p.weeks[0].note).filter(Boolean);
+    const unsent = notes.filter(n => !n.sentAt).map(n => n.id);
+    const ta = (n, k) => `<textarea rows="3" data-pg="${n.id}" data-k="${k}" placeholder="One point per line">${esc((n[k] || []).join('\n'))}</textarea>`;
+    const rows = people.map(p => {
+      const [cur, prev] = p.weeks;
+      const n = cur.note;
+      const lastFocus = prev && prev.note ? prev.note.focus : [];
+      const lastImprove = prev ? prev.feedback.flatMap(f => f.improve) : [];
+      const trend = p.weeks.map(w => `<span class="tw" title="Week ${dm(w.weekStart)}: joined ${w.present.length} of ${w.signedUp.length} signed up">${dm(w.weekStart)} · ${w.present.length}/${w.signedUp.length}</span>`).reverse().join('');
+      return `
+      <div class="fb-card pg ${n ? n.status : ''}">
+        <div class="fb-top"><h4>${esc(p.name)} <small class="muted">${esc(p.team)}</small></h4>
+          <span class="row"><span class="trend" title="Joined / signed up, oldest → this week">${trend}</span>
+          ${n && n.sentAt ? `<span class="chip approved">📨 Sent ${esc(String(n.sentAt).slice(8, 10) + '/' + String(n.sentAt).slice(5, 7))}</span>` : ''}
+          ${n ? `<span class="chip ${n.status === 'published' ? 'approved' : 'pending'}">${n.status === 'published' ? '✓ Published' : 'Draft'}</span>` : ''}</span></div>
+        <p class="small"><b>This week:</b> ${cur.present.length ? cur.present.map(id => esc(lbl(id))).join(', ') : `<span class="muted">${cur.signedUp.length ? 'no attendance recorded yet' : 'no sessions this week'}</span>`}${cur.signedUp.length > cur.present.length ? ` <span class="muted">(signed up for ${cur.signedUp.length}: ${cur.signedUp.map(id => esc(lbl(id))).join(', ')})</span>` : ''}</p>
+        <div class="fb-cols">
+          ${fbList('🎯 Last week\u2019s focus', 'tip', lastFocus.length ? lastFocus : lastImprove)}
+          ${fbList('✅ Did well this week', 'good', cur.feedback.flatMap(f => f.good))}
+          ${fbList('🔧 To work on this week', 'imp', cur.feedback.flatMap(f => f.improve))}
+        </div>
+        ${n ? `
+        <label>Week in review<input data-pg="${n.id}" data-k="summary" value="${esc(n.summary)}" placeholder="One or two friendly sentences"></label>
+        <div class="fb-edit two">
+          <label>📈 What got better${ta(n, 'improved')}</label>
+          <label>🎯 Focus for next week${ta(n, 'focus')}</label>
+        </div>
+        <div class="row">
+          <button class="btn sm" data-act="pg-save" data-id="${n.id}">💾 Save</button>
+          <button class="btn primary sm" data-act="pg-send" data-id="${n.id}" data-name="${esc(p.name)}">📨 ${n.sentAt ? 'Send again' : 'Send in Teams'}</button>
+          <button class="btn danger ghost sm" data-act="pg-delete" data-id="${n.id}">Delete</button>
+        </div>` : `<div class="row"><button class="btn sm" data-act="pg-new" data-email="${esc(p.email)}">✏️ Write a week-in-review note</button></div>`}
+      </div>`;
+    }).join('');
+    return `
+    <section class="card">${head}
+      <div class="row rep-actions">
+        <small class="muted">${notes.length} of ${people.length} members have a note for this week.</small>
+        ${unsent.length ? `<button class="btn primary sm" data-act="pg-send-all" data-ids="${unsent.join(',')}">📨 Send ${unsent.length} unsent in Teams</button>` : ''}
+      </div>
+      ${rows}
+      <details class="fb-help"><summary>Let Claude draft the week-in-review notes</summary>
+        <ol class="small">
+          <li>Ask Claude: <i>“weekly progress for week ${dm(d.weekStart)}”</i>. Claude reads this week's and earlier weeks' notes and writes a draft for each member.</li>
+          <li>Or import a .json file: <code>{"weekStart":"${d.weekStart}","items":[{"email":"…","summary":"…","improved":["…"],"focus":["…"]}]}</code></li>
+        </ol>
+        <label class="btn sm">📥 Import file (.json)<input type="file" accept=".json,application/json" data-act="pg-file" hidden></label>
+      </details>
+    </section>`;
+  }
+  async function loadProgress() {
+    try { setBusy(true); S.prog = await api('progressData', { weekStart: S.data.weekStart, weeks: 4 }); }
+    catch (e) { handleErr(e); } finally { setBusy(false); render(); }
+  }
+  async function progMutate(action, payload) {
+    const r = await mutate(action, payload);
+    if (r && r.progress) { S.prog = r.progress; render(); }
+    return r;
+  }
+  async function importProg(text) {
+    let j;
+    try { j = JSON.parse(text); } catch (e) { return toast('That is not valid JSON: ' + e.message, 'err'); }
+    const items = Array.isArray(j) ? j : (j.items || []);
+    if (!items.length) return toast('No items found in the file', 'warn');
+    progMutate('saveProgress', { weekStart: (j.weekStart && mondayOf(j.weekStart)) || S.data.weekStart, items });
+  }
+
   /* ---------- events ---------- */
   const handlers = {
     logout,
@@ -1038,6 +1148,19 @@
     },
     'fb-delete': el => { if (confirm('Delete this feedback?')) mutate('deleteFeedback', { ids: [el.dataset.id] }); },
     'fb-paste': () => importFb((($('#fb-json') || {}).value || '').trim()),
+    'fb-send': el => { if (confirm(`Send this feedback to ${el.dataset.name} in Teams? It will also be published on the site.`)) mutate('sendFeedback', { ids: [el.dataset.id] }); },
+    'fb-send-all': el => { const ids = el.dataset.ids.split(','); if (confirm(`Send ${ids.length} feedback note(s) in Teams, each to its own member? They will also be published on the site.`)) mutate('sendFeedback', { ids }); },
+    'rep-save': () => mutate('saveReport', { slotId: S.fbSlot, summary: ($('#rep-summary') || {}).value || '', support: (($('#rep-support') || {}).value || '').split('\n').map(t => t.trim()).filter(Boolean) }),
+    'prog-load': () => loadProgress(),
+    'pg-new': el => progMutate('saveProgress', { weekStart: S.data.weekStart, items: [{ email: el.dataset.email, summary: '', improved: [], focus: [] }] }),
+    'pg-save': el => {
+      const id = el.dataset.id, item = { id };
+      document.querySelectorAll(`[data-pg="${id}"]`).forEach(x => { item[x.dataset.k] = x.dataset.k === 'summary' ? x.value.trim() : x.value.split('\n').map(t => t.trim()).filter(Boolean); });
+      progMutate('saveProgress', { weekStart: S.data.weekStart, items: [item] });
+    },
+    'pg-send': el => { if (confirm(`Send this week-in-review note to ${el.dataset.name} in Teams?`)) progMutate('sendProgress', { weekStart: S.data.weekStart, ids: [el.dataset.id] }); },
+    'pg-send-all': el => { const ids = el.dataset.ids.split(','); if (confirm(`Send ${ids.length} week-in-review note(s) in Teams, each to its own member?`)) progMutate('sendProgress', { weekStart: S.data.weekStart, ids }); },
+    'pg-delete': el => { if (confirm('Delete this week-in-review note?')) progMutate('deleteProgress', { weekStart: S.data.weekStart, ids: [el.dataset.id] }); },
     week: el => { S.week = addDays(S.week, 7 * Number(el.dataset.d)); loadWeek(); },
     thisweek: () => { S.week = mondayOf(nowStr().slice(0, 10)); loadWeek(); },
     open: el => { S.modal = el.dataset.slot; render(); },
@@ -1154,7 +1277,7 @@
     if (!el || S.busy && el.dataset.act !== 'close') return;
     const h = handlers[el.dataset.act];
     if (!h || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && el.type !== 'checkbox')) return;
-    if (el.dataset.act === 'att' || el.dataset.act === 'csv' || el.dataset.act === 'fb-file') return; // handled on change
+    if (el.dataset.act === 'att' || el.dataset.act === 'csv' || el.dataset.act === 'fb-file' || el.dataset.act === 'pg-file') return; // handled on change
     h(el, e);
   });
 
@@ -1165,6 +1288,7 @@
     else if (act === 'att-slot') { S.attSlot = el.value; S.teamsAtt = null; render(); }
     else if (act === 'fb-slot') { S.fbSlot = el.value; render(); }
     else if (act === 'fb-file' && el.files[0]) { importFb(await el.files[0].text()); }
+    else if (act === 'pg-file' && el.files[0]) { importProg(await el.files[0].text()); }
     else if (act === 'month') { S.month = el.value; render(); }
     else if (act === 'rep-week') { S.repWeek = el.value ? mondayOf(el.value) : ''; render(); }
     else if (act === 'csv' && el.files[0]) {

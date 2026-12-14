@@ -22,7 +22,9 @@ const SHEETS = {
   Meetings: ['weekStart', 'slotId', 'subject', 'start', 'end', 'attendees', 'sentAt', 'sentBy', 'status', 'note'],
   MeetingLinks: ['weekStart', 'slotId', 'joinUrl', 'subject', 'createdAt'],
   TeamsAttendance: ['weekStart', 'slotId', 'members', 'events', 'fetchedAt'],
-  Feedback: ['id', 'weekStart', 'slotId', 'email', 'name', 'minutes', 'turns', 'summary', 'good', 'improve', 'tips', 'status', 'createdBy', 'createdAt', 'updatedAt', 'publishedAt'],
+  Feedback: ['id', 'weekStart', 'slotId', 'email', 'name', 'minutes', 'turns', 'summary', 'good', 'improve', 'tips', 'status', 'createdBy', 'createdAt', 'updatedAt', 'publishedAt', 'sentAt'],
+  SessionReports: ['weekStart', 'slotId', 'summary', 'support', 'updatedBy', 'updatedAt'],
+  WeeklyProgress: ['id', 'weekStart', 'email', 'name', 'summary', 'improved', 'focus', 'status', 'createdBy', 'createdAt', 'updatedAt', 'sentAt'],
   MonthlyReview: ['month', 'email', 'name', 'team', 'registered', 'approved', 'attended', 'attendanceRate', 'weeksMetTarget', 'weeks', 'rating', 'comment', 'reviewedBy', 'updatedAt'],
 };
 
@@ -37,6 +39,7 @@ const DEFAULT_CONFIG = [
   ['MEETING_FLOW_URL', '', 'URL của flow Power Automate "English Club – Create meetings" (tự tạo cuộc họp Teams cho từng buổi). Để trống = tắt'],
   ['MEETING_TIMES', 'local', 'Giờ gửi sang flow: local = giờ VN (flow chọn múi giờ UTC+07 / SE Asia); utc = giờ UTC (flow chọn múi giờ UTC)'],
   ['ATTEND_FLOW_URL', '', 'URL của flow Power Automate "English Club – Get attendance" (đọc danh sách người đã vào họp từ Teams). Để trống = tắt nút "Get from Teams"'],
+  ['MESSAGE_FLOW_URL', '', 'URL của flow Power Automate "English Club – Send message" (gửi góp ý vào chat Teams của từng người). Để trống = tắt nút gửi Teams'],
   ['AUTO_SEND_MEETINGS', 'false', 'true = 00:05 thứ Hai tự gửi lời mời họp Teams cho cả tuần (cần chạy setupMeetingTrigger 1 lần)'],
 ];
 
@@ -54,7 +57,7 @@ const DEFAULT_SLOTS = [
   ['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE'],
 ];
 
-const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback', 'fetchTeamsAttendance', 'teamsAttendancePreview', 'applyTeamsAttendance'];
+const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback', 'saveReport', 'sendFeedback', 'progressData', 'saveProgress', 'publishProgress', 'sendProgress', 'deleteProgress', 'fetchTeamsAttendance', 'teamsAttendancePreview', 'applyTeamsAttendance'];
 
 /* =============================================================
  * Setup & triggers (chạy tay trong editor)
@@ -473,7 +476,10 @@ const ACTIONS = {
       .filter(f => lc_(f.email) === email && lc_(f.status) === 'published')
       .map(f => fbOut_(f, slotLabel_(f)))
       .sort((a, b) => String(b.weekStart + b.date).localeCompare(String(a.weekStart + a.date)));
-    return { items };
+    const weekly = SpreadsheetApp.getActive().getSheetByName('WeeklyProgress') ? rows_('WeeklyProgress')
+      .filter(x => lc_(x.email) === email && lc_(x.status) === 'published').map(progressOut_)
+      .sort((a, b) => String(b.weekStart).localeCompare(String(a.weekStart))) : [];
+    return { items, weekly };
   },
 
   // items: [{ id?, weekStart, slotId, email | name, minutes, turns, summary, good, improve, tips }]
@@ -504,7 +510,9 @@ const ACTIONS = {
           added++;
         }
       });
-      const msg = 'Saved feedback: ' + added + ' new, ' + updated + ' updated' + (skipped.length ? ' – not matched to a member: ' + skipped.join(', ') : '');
+      const rep = p.report || null;
+      if (rep && (p.slotId || (p.items && p.items[0] && p.items[0].slotId))) upsertReport_(week || mondayOf_(p.weekStart), String(p.slotId || p.items[0].slotId), rep, user);
+      const msg = 'Saved feedback: ' + added + ' new, ' + updated + ' updated' + (rep ? ' + session summary' : '') + (skipped.length ? ' – not matched to a member: ' + skipped.join(', ') : '');
       return { week: weekData_(week || p.weekStart, user), message: msg, skipped };
     });
   },
@@ -527,6 +535,117 @@ const ACTIONS = {
       const ids = p.ids || [];
       deleteRows_('Feedback', f => ids.indexOf(f.id) >= 0);
       return { week: weekData_(p.weekStart, user), message: 'Deleted ' + ids.length + ' feedback(s)' };
+    });
+  },
+
+  // Tóm tắt buổi học: nhóm làm tốt gì, cần hỗ trợ gì (Claude viết từ transcript, tutor sửa).
+  saveReport(p, user) {
+    return withLock_(() => {
+      const week = validWeek_(p.weekStart, true);
+      upsertReport_(week, String(p.slotId || ''), { summary: p.summary, support: p.support }, user);
+      return { week: weekData_(week, user), message: 'Session summary saved' };
+    });
+  },
+
+  // Gửi góp ý vào chat Teams của từng người (flow "English Club – Send message"). Gửi = công bố luôn.
+  sendFeedback(p, user) {
+    return withLock_(() => {
+      ensureHeaders_('Feedback');
+      const ids = p.ids || [];
+      const cfg = cfg_();
+      const members = rows_('Members');
+      let sent = 0;
+      const failed = [];
+      rows_('Feedback').filter(f => ids.indexOf(f.id) >= 0).forEach(f => {
+        const m = members.find(x => lc_(x.email) === lc_(f.email));
+        const fb = fbOut_(f, slotLabel_(f));
+        const when = (fb.day ? fb.day + ' ' : '') + String(fb.date || f.weekStart).slice(8, 10) + '/' + String(fb.date || f.weekStart).slice(5, 7);
+        const html = '<p>Hi ' + esc_(firstName_(f.name)) + ' 👋 here is your feedback from <b>' + esc_(fb.label) + '</b> (' + esc_(when) + ').</p>' +
+          (fb.summary ? '<p>' + esc_(fb.summary) + '</p>' : '') +
+          htmlList_('✅ What you did well', fb.good) + htmlList_('🔧 What to work on', fb.improve) + htmlList_('💡 Try next time', fb.tips) +
+          '<p>You can find all your notes on the English Club site under 📝 My feedback.</p>';
+        try {
+          sendTeamsMessage_(m ? inviteEmail_(m, cfg) : f.email, 'English Club feedback – ' + fb.label, html, cfg);
+          update_('Feedback', f, { status: 'published', publishedAt: f.publishedAt || stamp_(), sentAt: stamp_(), updatedAt: stamp_() });
+          sent++;
+        } catch (e) { failed.push(f.name + ' (' + e.message + ')'); }
+      });
+      if (!sent && failed.length) throw new Error('Nothing was sent: ' + failed.join('; '));
+      return { week: weekData_(p.weekStart, user), message: 'Sent in Teams: ' + sent + (failed.length ? ' – failed: ' + failed.join('; ') : '') };
+    });
+  },
+
+  // Dữ liệu tổng kết tuần cho từng người: buổi tham gia, góp ý tuần này và các tuần trước, tổng kết tuần trước.
+  progressData(p, user) {
+    const week = validWeek_(p.weekStart, true);
+    const weeks = Math.max(1, Math.min(8, Number(p.weeks) || 4));
+    return progressData_(week, weeks);
+  },
+
+  // items: [{ email | name, summary, improved, focus }] cho 1 tuần. Trùng (tuần, người) thì cập nhật, mới thì lưu nháp.
+  saveProgress(p, user) {
+    return withLock_(() => {
+      const week = validWeek_(p.weekStart, true);
+      sheet_('WeeklyProgress');
+      const all = rows_('WeeklyProgress');
+      const members = rows_('Members');
+      const cfg = cfg_();
+      let added = 0, updated = 0;
+      const skipped = [];
+      (p.items || []).forEach(it => {
+        const ex0 = it.id ? all.find(x => x.id === it.id) : null;
+        const m = ex0 ? member_(ex0.email) : findMember_(members, it.email || it.name, cfg);
+        if (!m) { skipped.push(it.name || it.email || '?'); return; }
+        const obj = { updatedAt: stamp_() };
+        ['summary', 'improved', 'focus'].forEach(k => { if (it[k] !== undefined) obj[k] = safeCell_(Array.isArray(it[k]) ? it[k].join('\n') : String(it[k] || '')); });
+        const ex = ex0 || all.find(x => x.weekStart === week && lc_(x.email) === lc_(m.email));
+        if (ex) { update_('WeeklyProgress', ex, obj); updated++; }
+        else { append_('WeeklyProgress', Object.assign({ id: Utilities.getUuid().slice(0, 8), weekStart: week, email: lc_(m.email), name: m.name, status: 'draft', createdBy: user.name, createdAt: stamp_() }, obj)); added++; }
+      });
+      return { progress: progressData_(week, 4), message: 'Saved weekly notes: ' + added + ' new, ' + updated + ' updated' + (skipped.length ? ' – not matched to a member: ' + skipped.join(', ') : ''), skipped };
+    });
+  },
+
+  publishProgress(p, user) {
+    return withLock_(() => {
+      const on = p.publish !== false;
+      const ids = p.ids || [];
+      rows_('WeeklyProgress').filter(x => ids.indexOf(x.id) >= 0).forEach(x => update_('WeeklyProgress', x, { status: on ? 'published' : 'draft', updatedAt: stamp_() }));
+      return { progress: progressData_(validWeek_(p.weekStart, true), 4), message: (on ? 'Published ' : 'Moved back to draft: ') + ids.length + ' weekly note(s)' };
+    });
+  },
+
+  sendProgress(p, user) {
+    return withLock_(() => {
+      const week = validWeek_(p.weekStart, true);
+      const ids = p.ids || [];
+      const cfg = cfg_();
+      const members = rows_('Members');
+      let sent = 0;
+      const failed = [];
+      rows_('WeeklyProgress').filter(x => ids.indexOf(x.id) >= 0).forEach(x => {
+        const m = members.find(y => lc_(y.email) === lc_(x.email));
+        const o = progressOut_(x);
+        const html = '<p>Hi ' + esc_(firstName_(x.name)) + ' 👋 here is your English Club week in review (' + esc_(x.weekStart.slice(8, 10) + '/' + x.weekStart.slice(5, 7)) + ').</p>' +
+          (o.summary ? '<p>' + esc_(o.summary) + '</p>' : '') +
+          htmlList_('📈 What got better', o.improved) + htmlList_('🎯 Focus for next week', o.focus) +
+          '<p>Keep going – see you in the next session!</p>';
+        try {
+          sendTeamsMessage_(m ? inviteEmail_(m, cfg) : x.email, 'English Club – your week in review', html, cfg);
+          update_('WeeklyProgress', x, { status: 'published', sentAt: stamp_(), updatedAt: stamp_() });
+          sent++;
+        } catch (e) { failed.push(x.name + ' (' + e.message + ')'); }
+      });
+      if (!sent && failed.length) throw new Error('Nothing was sent: ' + failed.join('; '));
+      return { progress: progressData_(week, 4), message: 'Sent in Teams: ' + sent + (failed.length ? ' – failed: ' + failed.join('; ') : '') };
+    });
+  },
+
+  deleteProgress(p, user) {
+    return withLock_(() => {
+      const ids = p.ids || [];
+      deleteRows_('WeeklyProgress', x => ids.indexOf(x.id) >= 0);
+      return { progress: progressData_(validWeek_(p.weekStart, true), 4), message: 'Deleted ' + ids.length + ' weekly note(s)' };
     });
   },
 
@@ -833,6 +952,7 @@ function weekData_(weekStart, user) {
     slots, removedSlots, registrations: regs, attendance,
     meetingLinks: meetingLinks_(week),
     feedback: feedbackFor_(week, user),
+    reports: isAdmin ? reportsFor_(week) : [],
     meetings: isAdmin ? rows_('Meetings').filter(m => m.weekStart === week && lc_(m.status) !== 'link').map(m => ({ slotId: String(m.slotId), subject: m.subject, sentAt: m.sentAt, sentBy: m.sentBy, start: m.start, end: m.end, attendees: String(m.attendees || ''), status: lc_(m.status || 'sent'), note: m.note })) : [],
   };
 }
@@ -1017,6 +1137,77 @@ function slotLabel_(f) {
   try { s = slotById_(f.slotId) ? slotAt_(f.weekStart, f.slotId) : null; } catch (e) { s = null; }
   if (!s) return { label: String(f.slotId), date: f.weekStart };
   return { label: s.label, day: s.day, start: s.start, date: slotDate_(f.weekStart, String(s.day).toUpperCase()) };
+}
+
+/* ---------- session reports & weekly progress ---------- */
+
+function upsertReport_(week, slotId, rep, user) {
+  if (!slotId) throw new Error('Pick a session first');
+  sheet_('SessionReports');
+  const lines = v => safeCell_(Array.isArray(v) ? v.join('\n') : String(v || ''));
+  const obj = { summary: lines(rep.summary), support: lines(rep.support), updatedBy: user.name, updatedAt: stamp_() };
+  const ex = rows_('SessionReports').find(r => r.weekStart === week && String(r.slotId) === slotId);
+  if (ex) update_('SessionReports', ex, obj);
+  else append_('SessionReports', Object.assign({ weekStart: week, slotId }, obj));
+}
+
+function reportsFor_(week) {
+  if (!SpreadsheetApp.getActive().getSheetByName('SessionReports')) return [];
+  const lines = v => String(v || '').split('\n').map(x => x.replace(/^'/, '').trim()).filter(Boolean);
+  return rows_('SessionReports').filter(r => r.weekStart === week)
+    .map(r => ({ slotId: String(r.slotId), summary: String(r.summary || '').replace(/^'/, ''), support: lines(r.support), updatedBy: r.updatedBy, updatedAt: r.updatedAt }));
+}
+
+function progressOut_(x) {
+  const lines = v => String(v || '').split('\n').map(y => y.replace(/^'/, '').trim()).filter(Boolean);
+  return { id: x.id, weekStart: x.weekStart, email: lc_(x.email), name: x.name, summary: String(x.summary || '').replace(/^'/, ''),
+    improved: lines(x.improved), focus: lines(x.focus), status: lc_(x.status || 'draft'), sentAt: x.sentAt || '', updatedAt: x.updatedAt };
+}
+
+/** Mỗi thành viên: buổi đăng ký / có mặt trong tuần, góp ý của tuần này và (weeks-1) tuần trước, ghi chú tổng kết các tuần. */
+function progressData_(week, weeks) {
+  const from = addDays_(week, -7 * (weeks - 1));
+  const inRange = w => w >= from && w <= week;
+  const members = activeMembers_();
+  const regs = rows_('Registrations').filter(r => inRange(r.weekStart) && (r.status === 'approved' || r.status === 'pending'));
+  const att = rows_('Attendance').filter(a => inRange(a.weekStart));
+  const fbs = SpreadsheetApp.getActive().getSheetByName('Feedback') ? rows_('Feedback').filter(f => inRange(f.weekStart)) : [];
+  const notes = SpreadsheetApp.getActive().getSheetByName('WeeklyProgress') ? rows_('WeeklyProgress').filter(x => inRange(x.weekStart)) : [];
+  const label = {};
+  rows_('Slots').forEach(s => { label[String(s.slotId)] = s.label; });
+  const people = members.map(m => {
+    const e = lc_(m.email);
+    const byWeek = [];
+    for (let w = week; w >= from; w = addDays_(w, -7)) {
+      byWeek.push({
+        weekStart: w,
+        signedUp: regs.filter(r => r.weekStart === w && lc_(r.email) === e).map(r => String(r.slotId)),
+        present: att.filter(a => a.weekStart === w && lc_(a.email) === e && bool_(a.present)).map(a => String(a.slotId)),
+        feedback: fbs.filter(f => f.weekStart === w && lc_(f.email) === e).map(f => fbOut_(f, { label: label[String(f.slotId)] || String(f.slotId) })),
+        note: (notes.filter(x => x.weekStart === w && lc_(x.email) === e).map(progressOut_)[0]) || null,
+      });
+    }
+    return { email: e, name: m.name, team: m.team || '', weeks: byWeek };
+  });
+  return { weekStart: week, from, people };
+}
+
+function sendTeamsMessage_(to, subject, html, cfg) {
+  const url = String((cfg || cfg_()).MESSAGE_FLOW_URL || '').trim();
+  if (!url) { ensureConfigKeys_(); throw new Error('Sending in Teams is not set up yet – paste the flow URL as MESSAGE_FLOW_URL in the Config sheet'); }
+  if (!to) throw new Error('no email');
+  const resp = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    payload: JSON.stringify({ to: to, subject: subject, html: html }) });
+  if (resp.getResponseCode() >= 300) throw new Error('flow HTTP ' + resp.getResponseCode());
+}
+
+function htmlList_(title, arr) {
+  return arr && arr.length ? '<p><b>' + esc_(title) + '</b></p><ul>' + arr.map(x => '<li>' + esc_(x) + '</li>').join('') + '</ul>' : '';
+}
+
+function firstName_(name) {
+  const parts = String(name || '').trim().split(/\s+/);
+  return parts[parts.length - 1] || 'there';
 }
 
 /** Tìm thành viên theo email đăng nhập, email Teams hoặc tên (có dấu / không dấu). */

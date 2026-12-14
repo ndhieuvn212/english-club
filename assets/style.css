@@ -403,3 +403,17 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .fb-help { margin-top: 12px; }
 .fb-help summary { cursor: pointer; color: var(--brand); }
 .fb-help textarea { width: 100%; font: 12px/1.4 ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin: 6px 0; }
+
+/* Session report & weekly progress */
+.rep-stats { margin-top: 6px; border-top: 0; padding-top: 4px; }
+.rep-stats small.muted { display: block; font-size: 12px; }
+.rep-sum { border: 1px solid #cfe0f5; background: #f7fbff; border-radius: 12px; padding: 10px 14px; margin: 12px 0; }
+.rep-sum h4, .rep-actions h4 { margin: 0 0 6px; }
+.rep-sum label, .fb-card.pg label { display: block; font-size: 13px; color: var(--muted); margin-top: 6px; }
+.rep-sum textarea, .fb-card.pg textarea, .fb-card.pg input { width: 100%; margin-top: 3px; font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+.rep-actions { justify-content: space-between; align-items: center; margin-top: 12px; }
+.fb-card.pg.draft { border-style: dashed; }
+.fb-edit.two { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.trend { display: inline-flex; gap: 3px; }
+.trend .tw { font-size: 11px; padding: 1px 5px; border-radius: 6px; background: #eef4fd; color: var(--muted); }
+.trend .tw:last-child { background: #dbe9fb; color: var(--ink); font-weight: 600; }
