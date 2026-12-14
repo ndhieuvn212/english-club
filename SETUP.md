@@ -44,10 +44,10 @@ Skill `english-feedback` và `CLAUDE.md` có sẵn trong repo, nên Claude Code 
 **b. `transcripts`**: transcript và file điểm danh là dữ liệu riêng tư, không đi theo git. Chúng nằm trong OneDrive công ty (`VN Team English/transcripts`). Trong repo, `transcripts` là symlink trỏ sang đó. Đợi OneDrive đồng bộ xong rồi chạy (dùng `$HOME` nên máy nào cũng đúng):
 
 ```bash
-cd ~/"DEV VN English" && ln -s "$HOME/Library/CloudStorage/OneDrive-cisbox/VN Team English/transcripts" transcripts
+cd ~/"DEV VN English" && ln -sn "$HOME/Library/CloudStorage/OneDrive-cisbox/VN Team English/transcripts" transcripts
 ```
 
-Kiểm tra: `ls transcripts/` phải thấy file. Không bỏ transcript vào email hay cloud cá nhân.
+Chỉ chạy 1 lần mỗi máy. Nếu báo `File exists` là symlink đã có rồi, không cần làm gì. Kiểm tra: `ls transcripts/` phải thấy file. Không bỏ transcript vào email hay cloud cá nhân.
 
 **c. Mật khẩu & URL**: không lưu ở máy nào cả. `ADMIN_PASSWORD` và các URL flow Power Automate chỉ nằm trong sheet `Config`. Khi Claude cần đăng nhập Tutor, nó sẽ hỏi.
 
