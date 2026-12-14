@@ -322,7 +322,7 @@
       <div class="my-head">
         <div>
           <h3>My week</h3>
-          <p class="muted small">Pick at least <b>${min}</b> small-group sessions each week. Everyone is automatically invited to the All Members session.</p>
+          <p class="muted small">Pick at least <b>${min}</b> sessions each week.${S.data.slots.some(s => s.type === 'all') ? ' Everyone is automatically invited to the All Members session.' : ''}</p>
         </div>
         <div class="score"><b>${picks.length}</b>/${min}<small>${ok ? 'Done' : 'Not yet'}</small></div>
       </div>
@@ -358,7 +358,7 @@
         <span><i class="sw low"></i>Few people</span>
         <span><i class="sw mid"></i>Almost full</span>
         <span><i class="sw full"></i>Full</span>
-        <span><i class="sw all"></i>All Members</span>
+        ${d.slots.some(s => s.type === 'all') ? '<span><i class="sw all"></i>All Members</span>' : ''}
         ${isTutor() ? '' : '<span><i class="sw mine"></i>Your sessions</span>'}
       </div>
       <div class="cal-scroll">
@@ -373,7 +373,7 @@
       ${agendaView()}
       <div class="stats">
         <div><small>Small Group / week</small><b>${d.slots.filter(s => s.type === 'small').length} sessions</b></div>
-        <div><small>All Members / week</small><b>${d.slots.filter(s => s.type === 'all').length} session</b></div>
+        ${d.slots.some(s => s.type === 'all') ? `<div><small>All Members / week</small><b>${d.slots.filter(s => s.type === 'all').length} session</b></div>` : ''}
         <div><small>Sign-ups this week</small><b>${d.registrations.filter(r => r.status === 'pending' || r.status === 'approved').length}</b></div>
       </div>
     </section>

@@ -1228,7 +1228,12 @@ function effSlot_(b, week, ovs) {
   const from = mine.filter(o => o.scope === 'from').sort((x, y) => (x.weekStart < y.weekStart ? 1 : -1))[0];
   const wk = mine.filter(o => o.scope === 'week' && o.weekStart === week).pop();
   const apply = o => { out.day = String(o.day).toUpperCase(); out.start = hhmm_(o.start); out.end = hhmm_(o.end); out.off = bool_(o.off); };
-  if (from) { apply(from); out.moved = 'from'; }
+  if (from) {
+    const was = out.day + out.start + out.end;
+    apply(from);
+    // only flag as moved when the time really changed (a 'from' row may just switch a session on/off)
+    if (out.off || was !== out.day + out.start + out.end) out.moved = 'from';
+  }
   if (wk) {
     out.usual = { day: out.day, start: out.start, end: out.end };
     apply(wk); out.moved = 'week';
