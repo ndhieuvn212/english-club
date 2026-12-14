@@ -4,4 +4,4 @@
 .clasp.json
 
 # Meeting transcripts and attendance files (private – never commit)
-transcripts/
+transcripts

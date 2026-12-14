@@ -21,10 +21,6 @@ gh auth login
 git clone https://github.com/ndhieuvn212/english-club.git ~/"DEV VN English"
 ```
 
-```bash
-cd ~/"DEV VN English" && mkdir -p transcripts/out
-```
-
 Skill `english-feedback` và `CLAUDE.md` có sẵn trong repo, nên Claude Code tự đọc được khi mở thư mục này.
 
 ## 3. Những thứ KHÔNG có trong git (phải tự làm lại)
@@ -45,7 +41,13 @@ Skill `english-feedback` và `CLAUDE.md` có sẵn trong repo, nên Claude Code 
 }
 ```
 
-**b. `transcripts/`**: transcript và file điểm danh là dữ liệu riêng tư, không đi theo git. Nếu cần làm feedback ở nhà, tải lại từ Teams (Recap → Transcript / Attendance → Download) rồi bỏ vào `transcripts/`. Không gửi qua email hay đồng bộ lên cloud cá nhân.
+**b. `transcripts`**: transcript và file điểm danh là dữ liệu riêng tư, không đi theo git. Chúng nằm trong OneDrive công ty (`VN Team English/transcripts`). Trong repo, `transcripts` là symlink trỏ sang đó. Đợi OneDrive đồng bộ xong rồi chạy (dùng `$HOME` nên máy nào cũng đúng):
+
+```bash
+cd ~/"DEV VN English" && ln -s "$HOME/Library/CloudStorage/OneDrive-cisbox/VN Team English/transcripts" transcripts
+```
+
+Kiểm tra: `ls transcripts/` phải thấy file. Không bỏ transcript vào email hay cloud cá nhân.
 
 **c. Mật khẩu & URL**: không lưu ở máy nào cả. `ADMIN_PASSWORD` và các URL flow Power Automate chỉ nằm trong sheet `Config`. Khi Claude cần đăng nhập Tutor, nó sẽ hỏi.
 
@@ -84,5 +86,5 @@ Chỉ cần đăng nhập Google bằng tài khoản đang sở hữu Sheet.
 - [ ] `git pull` chạy được, `git status` sạch
 - [ ] http://localhost:8765 mở được và đăng nhập được
 - [ ] Claude Code mở đúng thư mục, thấy skill `english-feedback`
-- [ ] Có thư mục `transcripts/` (trống cũng được)
+- [ ] `ls transcripts/` thấy file trong OneDrive
 - [ ] Trước khi về máy công ty: commit/push những gì đã sửa, rồi `git pull` ở máy kia
