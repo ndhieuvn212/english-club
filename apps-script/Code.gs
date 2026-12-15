@@ -210,7 +210,7 @@ const ACTIONS = {
       if (regs.length >= Number(slot.capacity)) throw new Error('This session is full');
       const auto = bool_(cfg_().AUTO_APPROVE);
       append_('Registrations', {
-        id: Utilities.getUuid().slice(0, 8),
+        id: newId_(),
         weekStart: week, slotId: slot.slotId, email: lc_(user.email), name: user.name,
         topic: cleanTopic_(p.topic), status: auto ? 'approved' : 'pending',
         createdAt: stamp_(), updatedAt: stamp_(),
@@ -516,7 +516,7 @@ const ACTIONS = {
         const ex = ex0 || all.find(f => f.weekStart === wk && String(f.slotId) === slotId && lc_(f.email) === lc_(m.email));
         if (ex) { update_('Feedback', ex, obj); updated++; }
         else {
-          append_('Feedback', Object.assign({ id: Utilities.getUuid().slice(0, 8), weekStart: wk, slotId, email: lc_(m.email), name: m.name, status: 'draft', createdBy: user.name, createdAt: stamp_() }, obj));
+          append_('Feedback', Object.assign({ id: newId_(), weekStart: wk, slotId, email: lc_(m.email), name: m.name, status: 'draft', createdBy: user.name, createdAt: stamp_() }, obj));
           added++;
         }
       });
@@ -610,7 +610,7 @@ const ACTIONS = {
         ['summary', 'improved', 'focus'].forEach(k => { if (it[k] !== undefined) obj[k] = safeCell_(Array.isArray(it[k]) ? it[k].join('\n') : String(it[k] || '')); });
         const ex = ex0 || all.find(x => x.weekStart === week && lc_(x.email) === lc_(m.email));
         if (ex) { update_('WeeklyProgress', ex, obj); updated++; }
-        else { append_('WeeklyProgress', Object.assign({ id: Utilities.getUuid().slice(0, 8), weekStart: week, email: lc_(m.email), name: m.name, status: 'draft', createdBy: user.name, createdAt: stamp_() }, obj)); added++; }
+        else { append_('WeeklyProgress', Object.assign({ id: newId_(), weekStart: week, email: lc_(m.email), name: m.name, status: 'draft', createdBy: user.name, createdAt: stamp_() }, obj)); added++; }
       });
       return { progress: progressData_(week, 4), message: 'Saved weekly notes: ' + added + ' new, ' + updated + ' updated' + (skipped.length ? ' – not matched to a member: ' + skipped.join(', ') : ''), skipped };
     });
@@ -1389,9 +1389,17 @@ function rows_(name) {
     if (r.every(c => c === '')) return;
     const o = { _row: i + 2 };
     head.forEach((k, j) => { o[k] = norm_(r[j]); });
+    if (o.id !== undefined && o.id !== '') o.id = String(o.id); // an all-digit id is stored by Sheets as a number
     out.push(o);
   });
   return out;
+}
+
+/** 8-char id that Sheets keeps as text: never all digits or number-like (e.g. 12e45678). */
+function newId_() {
+  let id;
+  do { id = Utilities.getUuid().slice(0, 8); } while (!isNaN(Number(id)));
+  return id;
 }
 
 function norm_(v) {

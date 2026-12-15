@@ -8,11 +8,22 @@ description: Turn a Teams English Club meeting transcript (.vtt/.docx) and atten
 The goal is **learning feedback** for each member, not an assessment. Give no scores, ratings or rankings, and don't compare people with each other. The tutor reviews, edits and publishes everything. Members only see their own published notes, on the site under **📝 My feedback**.
 
 ## Inputs
-- Transcript: a Teams `.vtt` or `.docx` (Recap → Transcript → Download).
+- Transcript: by default, fetch it yourself from the organizer's OneDrive **Aufnahmen** (Recordings) folder, see below. A Teams `.vtt` or `.docx` the user downloads (Recap → Transcript → Download) also works.
 - Optional attendance: a Teams `.csv` (Attendance → Download).
 - Which session and week. Ask if it's unclear. `slotId` comes from the site (S2, S11, …, ALL). The week is the Monday `YYYY-MM-DD`.
 
 Keep the files in `transcripts/`. That folder is git-ignored and must never be committed or pushed.
+
+### Fetching the transcript from OneDrive (Aufnahmen)
+Teams saves each recorded meeting in the organizer's OneDrive folder `Documents/Aufnahmen` (German for Recordings) as `English Club – Session N (Day DDMM)-<date>UTC-Meeting Recording.mp4`. The transcript is attached to the recording, not a separate file. A session that was recorded in two parts has two files.
+1. Open the folder in the built-in browser (the user is signed in there):
+   `https://cbxgroup-my.sharepoint.com/my?id=%2Fpersonal%2Fhieu%5Fnguyen%5Fcisbox%5Fcom%2FDocuments%2FAufnahmen`
+2. In that tab, run JavaScript (same-origin, uses the user's session):
+   - list: `fetch('/personal/hieu_nguyen_cisbox_com/_api/v2.1/drive/root:/Aufnahmen:/children?select=id,name,lastModifiedDateTime',{headers:{Accept:'application/json'}})`
+   - transcripts of one recording: `…/_api/v2.1/drive/items/<id>/media/transcripts` → `value[0].temporaryDownloadUrl`.
+3. Download with `curl` from `temporaryDownloadUrl + '&format=json'` (the URL carries a short-lived `tempauth`; never write it to a file or message) into `transcripts/<weekStart>-<slotId>.json` (`-a`, `-b` for parts). JSON keeps the speaker names; plain VTT from this URL has none.
+4. Convert: `python3 -I .claude/skills/english-feedback/json_to_vtt.py transcripts/<…>-a.json [<…>-b.json] > transcripts/<weekStart>-<slotId>.vtt`, then continue with step 1 below.
+Match the meeting title to the `slotId` with the `Meetings` sheet (columns weekStart, slotId, title). The transcript only exists if transcription was on in the meeting.
 
 ## Steps
 1. Parse the files:
