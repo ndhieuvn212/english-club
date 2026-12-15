@@ -808,7 +808,7 @@
       <tr>
         <td><input type="checkbox" class="pick" value="${r.id}"></td>
         <td><b>${esc(s.label)}</b><br><small class="muted">${s.day} ${dm(slotDate(s))} · ${s.start}–${s.end}</small></td>
-        <td>${esc(r.name)}<br><small class="muted">${esc(r.email)}</small></td>
+        <td>${esc(r.name)}</td>
         <td>${r.topic ? esc(r.topic) : '<span class="muted">—</span>'}</td>
         <td>${activeRegs(s.slotId).length}/${s.capacity}</td>
         <td class="nowrap"><button class="btn xs ok" data-act="approve" data-id="${r.id}">Approve &amp; lock</button>
@@ -873,7 +873,7 @@
     const rows = people.length ? people.map(p => {
       const a = d.attendance.find(x => x.slotId === s.slotId && x.email === p.email);
       return `<tr>
-        <td>${esc(p.name)}${p.extra ? ' <span class="chip">not signed up</span>' : ''}<br><small class="muted">${esc(p.email)}</small></td>
+        <td>${esc(p.name)}${p.extra ? ' <span class="chip">not signed up</span>' : ''}</td>
         <td>${a && a.minutes !== '' && a.minutes != null ? a.minutes + ' min' : '—'}</td>
         <td>${a ? esc(a.source) : '—'}</td>
         <td><label class="switch"><input type="checkbox" data-act="att" data-email="${esc(p.email)}" ${a && a.present ? 'checked' : ''}><span></span></label></td>
@@ -935,7 +935,7 @@
     const rows = wr ? wr.rows.map(r => `
       <tr class="${r.n < min ? 'below' : ''}">
         <td class="num">${r.rank ? medal(r.rank) : '–'}</td>
-        <td><b>${esc(r.name)}</b><br><small class="muted">${esc(r.team || r.email)}</small></td>
+        <td><b>${esc(r.name)}</b><br><small class="muted">${esc(r.team || '')}</small></td>
         <td class="num">${r.n}</td>
         <td class="num">${r.attended || '<span class="muted">0</span>'}</td>
         <td class="num">${r.absent ? `<span class="rate bad">${r.absent}</span>` : '<span class="muted">0</span>'}</td>
@@ -977,7 +977,7 @@
     const rv = S.review && S.review.month === S.month ? S.review : null;
     const rows = rv ? rv.rows.map((r, i) => `
       <tr>
-        <td><b>${esc(r.name)}</b><br><small class="muted">${esc(r.team || r.email)}</small></td>
+        <td><b>${esc(r.name)}</b><br><small class="muted">${esc(r.team || '')}</small></td>
         <td class="num">${r.registered}</td>
         <td class="num">${r.approved}</td>
         <td class="num">${r.attended}</td>
