@@ -279,7 +279,7 @@ const ACTIONS = {
     });
   },
 
-  // Nút "Get from Teams": gửi chatId của cuộc họp sang flow; flow đọc thành viên + sự kiện cuộc gọi rồi ghi 1 dòng vào sheet TeamsAttendance.
+  // Nút "Get from Teams": gửi chatId của cuộc họp sang flow; flow đọc thành viên + sự kiện cuộc gọi rồi ghi 1 file .json lên Google Drive (xem importAttendanceFile_).
   fetchTeamsAttendance(p, user) {
     const url = String(cfg_().ATTEND_FLOW_URL || '').trim();
     // Cột dạng văn bản: nếu không, Sheets đổi fetchedAt "yyyy-MM-dd HH:mm:ss" thành ngày (mất giờ) và kết quả không bao giờ "mới".
@@ -298,8 +298,11 @@ const ACTIONS = {
   },
 
   // Đọc kết quả mới nhất flow đã ghi (không ghi gì vào Attendance).
+  // Flow ghi kết quả thành 1 file .json trên Google Drive; nếu có thì chép vào sheet TeamsAttendance rồi bỏ file vào thùng rác.
   teamsAttendancePreview(p) {
-    return teamsAttendance_(String(p.weekStart || ''), String(p.slotId || ''), p.since);
+    const week = String(p.weekStart || ''), slot = String(p.slotId || '');
+    if (p.since) withLock_(() => importAttendanceFile_(week, slot, String(p.since)));
+    return teamsAttendance_(week, slot, p.since);
   },
 
   // Đánh dấu có mặt / vắng theo kết quả Teams: ai đã vào cuộc gọi = có mặt (không có số phút).
@@ -775,6 +778,40 @@ function chatIdFromJoinUrl_(url) {
   try { u = decodeURIComponent(u); } catch (e) { /* giữ nguyên */ }
   const m = u.match(/19:meeting_[A-Za-z0-9_-]+@thread\.v2/);
   return m ? m[0] : '';
+}
+
+/**
+ * Tên file flow "English Club – Get attendance" tạo trên Google Drive cho 1 lần bấm "Get from Teams".
+ * Phải khớp với biểu thức File name trong flow (xem README).
+ */
+function attendanceFileName_(week, slotId, requestedAt) {
+  return 'english-club-attendance_' + week + '_' + slotId + '_' + String(requestedAt).replace(/:/g, '').replace(/ /g, '_') + '.json';
+}
+
+/** Nếu flow đã ghi file kết quả lên Drive: chép vào sheet TeamsAttendance (chỉ giữ phần cần dùng) rồi bỏ file vào thùng rác. */
+function importAttendanceFile_(week, slotId, requestedAt) {
+  const files = DriveApp.getFilesByName(attendanceFileName_(week, slotId, requestedAt));
+  if (!files.hasNext()) return false;
+  const file = files.next();
+  let d;
+  try { d = JSON.parse(file.getBlob().getDataAsString()); } catch (e) {
+    file.setTrashed(true); // file hỏng thì bỏ đi, lần bấm sau flow tạo file mới
+    throw new Error('The attendance file from Teams is not valid JSON (' + file.getName() + ') – check the File content expression of the flow');
+  }
+  const members = (Array.isArray(d.members) ? d.members : []).map(m => ({ userId: m && m.userId, email: m && m.email, displayName: m && m.displayName }));
+  // Chỉ cần sự kiện "call ended" (có danh sách người đã vào); bỏ phần còn lại để không vượt giới hạn 50.000 ký tự/ô.
+  const events = (Array.isArray(d.events) ? d.events : []).filter(ev => ev && String(ev['@odata.type'] || '').indexOf('callEndedEventMessageDetail') >= 0);
+  const sh = sheet_('TeamsAttendance');
+  sh.getRange('A:E').setNumberFormat('@');
+  append_('TeamsAttendance', { weekStart: week, slotId: slotId, members: JSON.stringify(members), events: JSON.stringify(events), fetchedAt: "'" + requestedAt }); // dấu ' để Sheets giữ dạng chữ, không đổi thành ngày giờ
+  file.setTrashed(true);
+  return true;
+}
+
+/** Chạy 1 lần trong Apps Script editor để cấp quyền Google Drive cho script (cần cho "Get from Teams"). */
+function authorizeDrive() {
+  DriveApp.getRootFolder();
+  Logger.log('Google Drive access OK');
 }
 
 /**

@@ -179,13 +179,19 @@ Sau buổi họp, app hỏi Teams xem ai đã vào cuộc gọi rồi điểm da
 
 1. make.powerautomate.com → **My flows** → flow webhook đang dùng → **⋯ → Save As**, đặt tên *English Club – Get attendance* → **Edit**. Giữ trigger, xoá các bước khác. App gửi sang flow: `weekStart`, `slotId`, `chatId`, `requestedAt`.
 2. Thêm **Microsoft Teams → Send a Microsoft Graph HTTP request**, đổi tên bước thành `Get members`:
-   URI `https://graph.microsoft.com/v1.0/chats/@{triggerBody()?['chatId']}/members`, Method `GET`.
+   URI `https://graph.microsoft.com/v1.0/me/chats/@{triggerBody()?['chatId']}?$expand=members`, Method `GET` (danh sách thành viên nằm ở `members`).
 3. Thêm thêm một bước **Send a Microsoft Graph HTTP request** nữa, đổi tên thành `Get messages`:
-   URI `https://graph.microsoft.com/v1.0/chats/@{triggerBody()?['chatId']}/messages?$top=50`, Method `GET`.
+   URI `https://graph.microsoft.com/v1.0/me/chats/@{triggerBody()?['chatId']}/messages?$top=50`, Method `GET`.
 4. Thêm **Data Operation → Select**: From `body('Get_messages')?['value']`. Bấm biểu tượng chuyển sang chế độ text (bên phải ô Map), nhập `item()?['eventDetail']`.
-5. Thêm **Google Sheets → Insert row** vào sheet này, tab `TeamsAttendance` (tab tự được tạo khi bấm nút lần đầu, hoặc tạo tay với 5 cột `weekStart, slotId, members, events, fetchedAt`):
-   `weekStart` = `triggerBody()?['weekStart']`, `slotId` = `triggerBody()?['slotId']`, `members` = `string(body('Get_members')?['value'])`, `events` = `string(body('Select'))`, `fetchedAt` = `triggerBody()?['requestedAt']` (đều nhập bằng **fx**).
+5. Thêm **Google Drive → Create file**, dùng **cùng tài khoản Google sở hữu Apps Script**. Không dùng *Google Sheets → Insert row*: connector Sheets hay bị Google chặn (lỗi 429 *Too many requests sent to the Google Sheets API*).
+   - Folder path: một thư mục bất kỳ trong Drive, vd. `/English Club attendance` (tạo thư mục trước).
+   - File name (**fx**): `concat('english-club-attendance_', triggerBody()?['weekStart'], '_', triggerBody()?['slotId'], '_', replace(replace(triggerBody()?['requestedAt'], ':', ''), ' ', '_'), '.json')`
+   - File content (**fx**): `concat('{"members":', string(coalesce(body('Get_members')?['members'], body('Get_members')?['value'], createArray())), ',"events":', string(coalesce(body('Select'), createArray())), '}')`
+     Ô soạn biểu thức có thể báo *"This expression has a problem"* vì dấu `{ }` trong chuỗi. Cứ bấm **Add** (có khi phải bấm 2 lần), rồi mở **Code view** kiểm tra `body` đã có biểu thức.
+
+   App tự tìm file theo tên, chép kết quả vào tab `TeamsAttendance` rồi bỏ file vào thùng rác. Tên file phải giữ đúng như trên.
 6. **Save** → copy URL của trigger → sheet `Config`, dán vào `ATTEND_FLOW_URL`.
+7. Một lần duy nhất: mở Apps Script editor (Sheet → **Extensions → Apps Script**), chọn hàm `authorizeDrive` → **Run** → cho phép quyền Google Drive. Nếu bỏ bước này, nút *Get from Teams* sẽ báo lỗi thiếu quyền.
 
 **Dùng:** tab **Admin → Attendance** → chọn buổi **đã kết thúc** và **đã có link Teams** → **Get from Teams**. Chờ tối đa khoảng 2 phút, app hiện danh sách người đã vào cuộc gọi. Lúc này chưa lưu gì. Kiểm tra rồi bấm **Apply**: người đã vào được tính có mặt, người đã đăng ký mà không vào bị tính vắng (nguồn `teams` trong sheet `Attendance`). Vẫn tick tay sửa được.
 
