@@ -12,7 +12,7 @@ Dữ liệu lưu trong **Google Sheet** qua **Google Apps Script**.
 | Khi đăng ký: thêm **chủ đề muốn thảo luận** (tuỳ chọn, có gợi ý), sửa/huỷ được | Bấm vào khung giờ |
 | Đăng ký có hiệu lực ngay, **không cần duyệt**. Admin **Approve & lock** (từng người, cả buổi, hoặc tất cả) để chốt lịch trước khi tuần bắt đầu – đã khoá thì thành viên không tự huỷ / sửa chủ đề được nữa. **Từ 00:00 thứ Hai, cả tuần tự khoá** (kể cả tuần đã qua): không đăng ký, huỷ hay sửa chủ đề được nữa | Tab Admin, hoặc ngay trong popup khung giờ |
 | Danh sách thành viên **chưa đủ 2 buổi** trong tuần | Tab Admin |
-| **Điểm danh**: tick tay, hoặc nhập file CSV (vd. Attendance report tải từ Teams) | Tab Admin → Điểm danh |
+| **Điểm danh**: tick tay, **Get from Teams** (tự lấy ai đã vào họp), hoặc nhập file CSV (vd. Attendance report tải từ Teams) | Tab Admin → Điểm danh |
 | **Đánh giá cuối tháng**: số buổi đăng ký / được duyệt / có mặt, % chuyên cần, số tuần đạt ≥ 2 buổi, điểm 1–5 + nhận xét của admin → lưu vào sheet `MonthlyReview`, xuất CSV | Tab Admin → Đánh giá cuối tháng |
 
 ```
@@ -53,7 +53,7 @@ Reset dữ liệu demo: mở DevTools console → `MockApi.reset(); location.rel
    | `Slots` | 10 buổi small group + 1 buổi All Members như lịch gốc. Sửa giờ / sức chứa (`capacity`) / tắt buổi (`active`) trực tiếp ở đây |
    | `Members` | `email, name, team, role (admin/member/tutor), active, teams` – cột `teams` là Teams ID (vd. `hieu.nguyen`, tự thêm `@` + `TEAMS_EMAIL_DOMAIN`) hoặc email Teams đầy đủ, dùng để mời họp; để trống thì dùng `email` – **thêm 14 thành viên vào đây**. Cột `name` dùng để đăng nhập (mật khẩu = tên), nên tên không được trùng. Sửa tên admin cho đúng người |
    | `Registrations` | Mỗi lượt đăng ký: tuần, buổi, chủ đề, trạng thái `pending` (đã đăng ký, chưa khoá) / `approved` (đã khoá) / `rejected` / `cancelled` |
-   | `Attendance` | Điểm danh: số phút, có mặt, nguồn (`csv/manual`) |
+   | `Attendance` | Điểm danh: số phút, có mặt, nguồn (`csv/manual/teams`) |
    | `MonthlyReview` | Báo cáo + điểm/nhận xét cuối tháng |
 
 5. **Deploy → New deployment → Web app**
@@ -170,6 +170,29 @@ Tab **Admin → Weekly report** → chọn 1 ngày trong tuần → **Generate r
 3. Tab **Admin → 📅 Teams meetings**: **🤖 Send N invite(s)** (cả tuần) hoặc **🤖 Send invite** từng buổi. Mỗi lần gửi (kể cả gửi lại / lỗi) là 1 dòng trong sheet `Meetings`: gửi lúc nào, ai gửi, gửi cho những email nào, kết quả. Xem trên web ở **📜 Send history** (tab Admin và trong cửa sổ từng buổi). Buổi đã gửi thì không gửi lại, trừ khi bấm **Send again**. Muốn gửi lại từ đầu (vd. sau khi sửa flow): bấm **↺ Reset** ở buổi đó hoặc **↺ Reset week** – chỉ đánh dấu "chưa gửi", không xoá lịch sử và không huỷ gì trong Teams.
 4. Tự gửi lúc 00:05 thứ Hai: chạy hàm `setupMeetingTrigger` 1 lần trong Apps Script và đặt `AUTO_SEND_MEETINGS = true`.
 5. Link **🎥 Join** trên web: trong flow, sau bước *Create a Teams meeting* (bên trong For each) thêm **Google Sheets → Insert row** vào sheet này, tab `Meetings`: `weekStart` = `items('For_each')?['weekStart']`, `slotId` = `items('For_each')?['slotId']`, `status` = `link`, `note` = `body('Create_a_Teams_meeting')?['onlineMeeting']?['joinUrl']`. Web hiện nút **🎥 Join Teams meeting** cho mọi người trong cửa sổ buổi học (và 🎥 trên lịch).
+
+### Điểm danh tự động từ Teams (nút **Get from Teams**)
+
+Sau buổi họp, app hỏi Teams xem ai đã vào cuộc gọi rồi điểm danh giúp, không cần tải file CSV. Admin và tutor đều dùng được.
+
+**Thiết lập một lần (Power Automate):** đăng nhập bằng **chính tài khoản đã tạo các cuộc họp**, tức tài khoản chạy flow *English Club – Create meetings*. Flow chỉ đọc được chat của những cuộc họp mà tài khoản đó tham gia.
+
+1. make.powerautomate.com → **My flows** → flow webhook đang dùng → **⋯ → Save As**, đặt tên *English Club – Get attendance* → **Edit**. Giữ trigger, xoá các bước khác. App gửi sang flow: `weekStart`, `slotId`, `chatId`, `requestedAt`.
+2. Thêm **Microsoft Teams → Send a Microsoft Graph HTTP request**, đổi tên bước thành `Get members`:
+   URI `https://graph.microsoft.com/v1.0/chats/@{triggerBody()?['chatId']}/members`, Method `GET`.
+3. Thêm thêm một bước **Send a Microsoft Graph HTTP request** nữa, đổi tên thành `Get messages`:
+   URI `https://graph.microsoft.com/v1.0/chats/@{triggerBody()?['chatId']}/messages?$top=50`, Method `GET`.
+4. Thêm **Data Operation → Select**: From `body('Get_messages')?['value']`. Bấm biểu tượng chuyển sang chế độ text (bên phải ô Map), nhập `item()?['eventDetail']`.
+5. Thêm **Google Sheets → Insert row** vào sheet này, tab `TeamsAttendance` (tab tự được tạo khi bấm nút lần đầu, hoặc tạo tay với 5 cột `weekStart, slotId, members, events, fetchedAt`):
+   `weekStart` = `triggerBody()?['weekStart']`, `slotId` = `triggerBody()?['slotId']`, `members` = `string(body('Get_members')?['value'])`, `events` = `string(body('Select'))`, `fetchedAt` = `triggerBody()?['requestedAt']` (đều nhập bằng **fx**).
+6. **Save** → copy URL của trigger → sheet `Config`, dán vào `ATTEND_FLOW_URL`.
+
+**Dùng:** tab **Admin → Attendance** → chọn buổi **đã kết thúc** và **đã có link Teams** → **Get from Teams**. Chờ tối đa khoảng 2 phút, app hiện danh sách người đã vào cuộc gọi. Lúc này chưa lưu gì. Kiểm tra rồi bấm **Apply**: người đã vào được tính có mặt, người đã đăng ký mà không vào bị tính vắng (nguồn `teams` trong sheet `Attendance`). Vẫn tick tay sửa được.
+
+- Teams không cho biết số phút nên không áp dụng `ATTEND_MIN_MINUTES`. Cần tính theo số phút thì dùng file CSV như ở trên.
+- Báo *"Teams did not answer in time"*: mở flow trong Power Automate → **Run history** để xem bước nào lỗi.
+- Báo *"Teams has no finished call"*: cuộc gọi chưa kết thúc, hoặc sau buổi có hơn 50 tin nhắn trong chat của cuộc họp (flow chỉ đọc 50 tin mới nhất). Trường hợp này dùng file CSV.
+- Người không có trong sheet `Members` (khách, email lạ) được liệt kê riêng và bỏ qua.
 
 ### Góp ý học tập sau buổi họp (📝 Feedback)
 Mục đích: mỗi người biết mình **làm tốt gì**, **cần khắc phục gì** và **nên thử gì buổi sau**. Không chấm điểm, không xếp hạng. Tutor duyệt và công bố.

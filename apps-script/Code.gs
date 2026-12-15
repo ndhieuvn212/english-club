@@ -282,7 +282,8 @@ const ACTIONS = {
   // Nút "Get from Teams": gửi chatId của cuộc họp sang flow; flow đọc thành viên + sự kiện cuộc gọi rồi ghi 1 dòng vào sheet TeamsAttendance.
   fetchTeamsAttendance(p, user) {
     const url = String(cfg_().ATTEND_FLOW_URL || '').trim();
-    sheet_('TeamsAttendance');
+    // Cột dạng văn bản: nếu không, Sheets đổi fetchedAt "yyyy-MM-dd HH:mm:ss" thành ngày (mất giờ) và kết quả không bao giờ "mới".
+    sheet_('TeamsAttendance').getRange('A:E').setNumberFormat('@');
     if (!url) { ensureConfigKeys_(); throw new Error('Getting attendance from Teams is not set up yet – paste the flow URL as ATTEND_FLOW_URL in the Config sheet'); }
     const test = p.test === true;
     const week = test ? 'test' : validWeek_(p.weekStart, true);
