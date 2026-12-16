@@ -209,6 +209,10 @@ Sau buổi họp, app hỏi Teams xem ai đã vào cuộc gọi rồi điểm da
 - Báo *"Teams has no finished call"*: cuộc gọi chưa kết thúc, hoặc sau buổi có hơn 50 tin nhắn trong chat của cuộc họp (flow chỉ đọc 50 tin mới nhất). Trường hợp này dùng file CSV.
 - Người không có trong sheet `Members` (khách, email lạ) được liệt kê riêng và bỏ qua.
 
+### Số thứ tự buổi học
+
+Các buổi tên "Session N" được đánh số lại 1, 2, 3… theo ngày giờ trong từng tuần (`weekLabels_` trong `Code.gs`), nên số ghi trong sheet `Slots` không quan trọng. Buổi đã gửi lời mời Teams giữ số trong lời mời. Tên khác ("All Members", "Weekly review") giữ nguyên.
+
 ### Session report tự động (nút **⚙️ Check & create report** và `AUTO_REPORTS`)
 
 Code: `apps-script/AutoReports.gs`. Luồng: flow "English Club – Get transcript" đọc transcript của lần ghi hình và lưu tạm 1 file vào thư mục Google Drive `English Club transcripts` → backend gọi tác vụ cloud của Claude ("English Club report", chạy bằng gói Claude, không cần API key hay bật máy) → Claude lấy transcript qua action `autoJob`, nộp report qua `autoResult` bằng khoá dùng riêng cho buổi đó → backend bỏ các câu trích không đúng lời người nói, lưu report, xoá file tạm.

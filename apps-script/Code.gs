@@ -426,7 +426,7 @@ const ACTIONS = {
     let note = null;
     const res = withLock_(() => {
       const week = validWeek_(p.weekStart, true);
-      const base = slotById_(p.slotId);
+      const base = labelled_(week, slotById_(p.slotId));
       if (!base || !isActive_(base)) throw new Error('Session not found');
       const id = String(base.slotId);
       const cur = effSlot_(base, week, overrides_());
@@ -477,7 +477,7 @@ const ACTIONS = {
     let note = null;
     const res = withLock_(() => {
       const week = validWeek_(p.weekStart, true);
-      const base = slotById_(p.slotId);
+      const base = labelled_(week, slotById_(p.slotId));
       if (!base || !isActive_(base)) throw new Error('Session not found');
       const id = String(base.slotId);
       const ovs = overrides_();
@@ -1087,17 +1087,18 @@ function weekDataNow_(weekStart, user) {
   const isAdmin = user.role === 'admin';
   const cfg = cfg_();
   const ovs = overrides_();
+  const labels = weekLabels_(week);
   const all = rows_('Slots').filter(isActive_).map(b => {
     const s = effSlot_(b, week, ovs);
     const out = {
-      slotId: String(s.slotId), label: s.label, day: s.day,
+      slotId: String(s.slotId), label: labels[String(s.slotId)] || s.label, day: s.day,
       start: s.start, end: s.end, type: s.type === 'all' ? 'all' : 'small',
       capacity: Number(s.capacity) || 4, moved: s.moved || '',
     };
     if (s.usual) out.usual = s.usual;
     if (s.off) out.off = s.moved;
     return out;
-  });
+  }).sort(byTime_);
   const slots = all.filter(s => !s.off);
   const removedSlots = isAdmin ? all.filter(s => s.off) : [];
   const regs = rows_('Registrations')
@@ -1343,8 +1344,8 @@ function progressData_(week, weeks) {
   const att = rows_('Attendance').filter(a => inRange(a.weekStart));
   const fbs = SpreadsheetApp.getActive().getSheetByName('Feedback') ? rows_('Feedback').filter(f => inRange(f.weekStart)) : [];
   const notes = SpreadsheetApp.getActive().getSheetByName('WeeklyProgress') ? rows_('WeeklyProgress').filter(x => inRange(x.weekStart)) : [];
-  const label = {};
-  rows_('Slots').forEach(s => { label[String(s.slotId)] = s.label; });
+  const labels = {};
+  for (let w = week; w >= from; w = addDays_(w, -7)) labels[w] = weekLabels_(w);
   const people = members.map(m => {
     const e = lc_(m.email);
     const byWeek = [];
@@ -1353,7 +1354,7 @@ function progressData_(week, weeks) {
         weekStart: w,
         signedUp: regs.filter(r => r.weekStart === w && lc_(r.email) === e).map(r => String(r.slotId)),
         present: att.filter(a => a.weekStart === w && lc_(a.email) === e && bool_(a.present)).map(a => String(a.slotId)),
-        feedback: fbs.filter(f => f.weekStart === w && lc_(f.email) === e).map(f => fbOut_(f, { label: label[String(f.slotId)] || String(f.slotId) })),
+        feedback: fbs.filter(f => f.weekStart === w && lc_(f.email) === e).map(f => fbOut_(f, { label: labels[w][String(f.slotId)] || String(f.slotId) })),
         note: (notes.filter(x => x.weekStart === w && lc_(x.email) === e).map(progressOut_)[0]) || null,
       });
     }
@@ -1659,7 +1660,40 @@ function overrides_() {
 }
 
 function slotAt_(week, id) {
-  return effSlot_(slotById_(id), week, overrides_());
+  return readOnce_(() => effSlot_(labelled_(week, slotById_(id)), week, overrides_()));
+}
+
+/**
+ * Số thứ tự buổi trong 1 tuần: "Session 1, 2, 3…" theo ngày giờ thực tế của tuần đó (bỏ qua buổi đã gỡ).
+ * Buổi đã gửi lời mời Teams giữ số trong lời mời; các buổi khác lấy số còn trống. Tên khác ("All Members"…) giữ nguyên.
+ */
+function weekLabels_(week) {
+  return readOnce_(() => {
+    const ovs = overrides_(), sent = sentMap_(week, {}), out = {}, used = {};
+    const slots = rows_('Slots').filter(isActive_).map(b => effSlot_(b, week, ovs)).sort(byTime_);
+    slots.forEach(s => { out[String(s.slotId)] = s.label; });
+    const numbered = slots.filter(s => s.type !== 'all' && /^Session \d+$/.test(String(s.label).trim()));
+    numbered.forEach(s => {
+      const m = sent[String(s.slotId)] && String(sent[String(s.slotId)].subject).match(/ – (Session \d+) \(/);
+      out[String(s.slotId)] = m ? m[1] : '';
+      if (m) used[m[1]] = true;
+    });
+    let n = 0;
+    numbered.filter(s => !out[String(s.slotId)]).forEach(s => {
+      if (s.off) { out[String(s.slotId)] = 'Session'; return; }
+      do { n++; } while (used['Session ' + n]);
+      out[String(s.slotId)] = 'Session ' + n;
+    });
+    return out;
+  });
+}
+
+function labelled_(week, b) {
+  return b ? Object.assign({}, b, { label: weekLabels_(week)[String(b.slotId)] || b.label }) : b;
+}
+
+function byTime_(a, b) {
+  return DAYS.indexOf(a.day) - DAYS.indexOf(b.day) || (a.start < b.start ? -1 : a.start > b.start ? 1 : 0);
 }
 
 function regById_(id) {

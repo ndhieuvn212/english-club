@@ -74,6 +74,12 @@ window.MockApi = (function () {
     if (wk) { out.usual = { day: out.day, start: out.start, end: out.end }; apply(wk); out.moved = 'week'; }
     return out;
   }
+  const byTime = (a, b) => DAYS.indexOf(a.day) - DAYS.indexOf(b.day) || (a.start < b.start ? -1 : 1);
+  // "Session 1, 2, 3…" theo ngày giờ của tuần – giống weekLabels_ trong Code.gs
+  function weekSlots(db, week) {
+    let n = 0;
+    return db.slots.map(s => effSlot(db, s, week)).sort(byTime).map(s => /^Session \d+$/.test(s.label) ? Object.assign(s, { label: s.off ? 'Session' : 'Session ' + (++n) }) : s);
+  }
   const slotAt = (db, w, id) => effSlot(db, db.slots.find(s => s.slotId === id), w);
 
   const active = (db, w, id) => db.registrations.filter(r => r.weekStart === w && r.slotId === id && (r.status === 'pending' || r.status === 'approved'));
@@ -87,8 +93,8 @@ window.MockApi = (function () {
       config: { MIN_PER_WEEK, REG_OPEN_WEEKS_AHEAD: AHEAD, AUTO_APPROVE: false },
       memberCount: db.members.length,
       members: admin ? db.members.map(m => ({ email: m.email, name: m.name, team: m.team, invite: !m.teams ? m.email : m.teams.includes('@') ? m.teams : m.teams + '@cisbox.com' })) : [],
-      slots: db.slots.map(s => effSlot(db, s, week)).filter(s => !s.off),
-      removedSlots: admin ? db.slots.map(s => effSlot(db, s, week)).filter(s => s.off).map(s => Object.assign(s, { off: s.moved })) : [],
+      slots: weekSlots(db, week).filter(s => !s.off),
+      removedSlots: admin ? weekSlots(db, week).filter(s => s.off).map(s => Object.assign(s, { off: s.moved })) : [],
       registrations: regs,
       attendance: db.attendance.filter(a => a.weekStart === week).map(a => Object.assign({}, a)),
       meetingLinks: Object.fromEntries((db.meetings || []).filter(m => m.weekStart === week && m.status !== 'failed' && m.status !== 'reset').map(m => [m.slotId, 'https://teams.microsoft.com/l/meetup-join/demo-' + m.slotId])),
