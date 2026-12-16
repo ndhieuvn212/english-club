@@ -93,6 +93,7 @@ window.MockApi = (function () {
       attendance: db.attendance.filter(a => a.weekStart === week).map(a => Object.assign({}, a)),
       meetingLinks: Object.fromEntries((db.meetings || []).filter(m => m.weekStart === week && m.status !== 'failed' && m.status !== 'reset').map(m => [m.slotId, 'https://teams.microsoft.com/l/meetup-join/demo-' + m.slotId])),
       meetings: admin ? (db.meetings || []).filter(m => m.weekStart === week) : [],
+      auto: admin ? { mode: 'true', rows: [] } : null,
       feedback: (db.feedback || []).filter(f => f.weekStart === week && (admin || (f.email === lc(user.email) && f.status === 'published'))).map(f => Object.assign({}, f)),
     };
   }

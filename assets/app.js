@@ -265,12 +265,11 @@
         <div><h3>📝 Session report</h3><p class="muted small">For each session: who joined, what the group needs help with, and notes for each member from the meeting transcript. Imported notes start as a <b>draft</b>; check and edit them, then publish or <b>📨 send them in Teams</b> (sending also publishes).</p></div>
         <div class="row">
           <select data-act="fb-slot">${slots.map(x => { const n = all.filter(f => f.slotId === x.slotId).length; return `<option value="${x.slotId}" ${x.slotId === S.fbSlot ? 'selected' : ''}>${esc(x.label)} · ${x.day} ${dm(slotDate(x))} ${x.start}${n ? ' (' + n + ')' : ''}</option>`; }).join('')}</select>
-          ${canProcess(slotNow, list) ? `<button class="btn primary" data-act="fb-process" ${S.proc ? 'disabled' : ''}>⚙️ ${S.proc && S.proc.slotId === S.fbSlot ? 'Processing…' : 'Process'}</button>` : ''}
           <label class="btn">📥 Import file (.json)<input type="file" accept=".json,application/json" data-act="fb-file" hidden></label>
           ${drafts.length ? `<button class="btn ok" data-act="fb-publish-all">✓ Publish ${drafts.length} draft(s) this week</button>` : ''}
         </div>
       </div>
-      ${S.proc && S.proc.slotId === S.fbSlot && S.proc.week === d.weekStart ? `<p class="small" role="status">⏳ ${esc(PROC_TEXT[S.proc.status] || 'Starting…')} You can close this page – it continues by itself.</p>` : ''}
+      ${slotNow.slotId ? autoBox(slotNow, list) : ''}
       <div class="stats rep-stats">
         <div><small>Signed up</small><b>${signed}</b></div>
         <div><small>Joined</small><b>${attRows.length ? joined : '–'}</b>${attRows.length ? '' : '<small class="muted">no attendance yet</small>'}</div>
@@ -288,7 +287,7 @@
         <ol class="small">
           <li>During the session, turn on <b>More (⋯) → Record and transcribe → Start transcription</b>.</li>
           <li>Afterwards, open the meeting in the Teams calendar: <b>Recap → Transcript → Download</b> (.vtt or .docx), and <b>Attendance → Download</b> (.csv).</li>
-          <li>Give both files to Claude and ask: <i>“feedback for ${esc((slotById(S.fbSlot) || {}).label || 'Session X')}, week ${dm(d.weekStart)}”</i>. Claude makes a .json file (or saves the drafts directly). Or click <b>⚙️ Process</b> above: it does steps 2–4 for you.</li>
+          <li>Give both files to Claude and ask: <i>“feedback for ${esc((slotById(S.fbSlot) || {}).label || 'Session X')}, week ${dm(d.weekStart)}”</i>. Claude makes a .json file (or saves the drafts directly). Or click <b>⚙️ Check &amp; create report</b> above: it does steps 2–4 for you.</li>
           <li>Import the .json here, or paste it below. Check, edit, then publish.</li>
         </ol>
         <textarea id="fb-json" rows="4" placeholder='{"weekStart":"${d.weekStart}","slotId":"${S.fbSlot || ''}","items":[{"email":"…","good":["…"],"improve":["…"],"tips":["…"]}]}'></textarea>
@@ -930,6 +929,27 @@
 
   // "Process" in Session report: the backend gets attendance + transcript and Claude writes the report.
   const PROC_TEXT = { new: 'Starting…', fetching: 'Getting the attendance and transcript from Teams…', writing: 'Claude is writing the report…', written: 'Checking the report…', sending: 'Sending the notes in Teams…' };
+  /* Always visible: what happens by itself for this session, and the button to start it now */
+  function autoBox(s, list) {
+    const auto = S.data.auto || { mode: 'false', rows: [] };
+    const row = auto.rows.find(r => r.slotId === s.slotId) || {};
+    const mine = S.proc && S.proc.slotId === s.slotId && S.proc.week === S.data.weekStart;
+    const ended = slotDate(s) + 'T' + s.end <= nowStr();
+    const has = list.length || (S.data.reports || []).some(r => r.slotId === s.slotId);
+    const running = mine ? S.proc.status : PROC_TEXT[row.status] && (!has || row.status === 'sending') ? row.status : '';
+    const mode = auto.mode === 'true' ? 'Automatic: ON – about 1 hour after each session the report is made, published and sent in Teams to everyone who spoke.'
+      : auto.mode === 'draft' ? 'Automatic: DRAFTS ONLY – about 1 hour after each session the report is made and saved here. Nothing is sent.'
+      : 'Automatic: OFF – click the button after the session.';
+    const now = running ? '⏳ ' + PROC_TEXT[running] + ' You can close this page – it continues by itself.'
+      : has ? '✓ This session already has a report.'
+      : !ended ? `🕒 You can create the report after the session ends (${s.day} ${dm(slotDate(s))} ${s.end}).`
+      : row.status === 'failed' || row.status === 'skipped' ? '⚠️ No report: ' + (row.note || row.status) + '. Click the button to try again.'
+      : 'This session has no report yet.';
+    return `<div class="rep-sum"><h4>⚙️ Create report from Teams</h4>
+        <p class="small" role="status">${esc(now)}</p>
+        <div class="row"><button class="btn primary" data-act="fb-process" ${S.proc || !canProcess(s, list) ? 'disabled' : ''}>⚙️ ${mine ? 'Creating…' : 'Check & create report'}</button></div>
+        <p class="muted small">${mode}</p></div>`;
+  }
   const canProcess = (s, list) => s.slotId && slotDate(s) + 'T' + s.end <= nowStr() && !list.length && !(S.data.reports || []).some(r => r.slotId === s.slotId);
   async function processReport() {
     const slotId = S.fbSlot, week = S.data.weekStart;

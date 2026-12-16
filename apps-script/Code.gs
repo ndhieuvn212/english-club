@@ -1112,6 +1112,7 @@ function weekData_(weekStart, user) {
     meetingLinks: meetingLinks_(week),
     feedback: feedbackFor_(week, user),
     reports: isAdmin ? reportsFor_(week) : [],
+    auto: isAdmin ? { mode: lc_(cfg.AUTO_REPORTS) || 'false', rows: rows_('AutoReports').filter(r => r.weekStart === week).map(r => ({ slotId: String(r.slotId), status: lc_(r.status), note: String(r.note || '') })) } : null,
     meetings: isAdmin ? rows_('Meetings').filter(m => m.weekStart === week && lc_(m.status) !== 'link').map(m => ({ slotId: String(m.slotId), subject: m.subject, sentAt: m.sentAt, sentBy: m.sentBy, start: m.start, end: m.end, attendees: String(m.attendees || ''), status: lc_(m.status || 'sent'), note: m.note })) : [],
   };
 }

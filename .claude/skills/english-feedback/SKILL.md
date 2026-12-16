@@ -35,8 +35,8 @@ Match the meeting title to the `slotId` with the `Meetings` sheet (columns weekS
    - `support`: 2–4 points the group needs help with (shared grammar or vocabulary patterns, people who hardly spoke, topics that were too hard). This is for the tutor only; name no one in a negative way.
 4. For each member who spoke, write:
    - `summary`: one warm sentence about their session.
-   - `good`: 2–3 concrete things they did well, quoting their own words where possible (a good phrase, a clear explanation, a good question).
-   - `improve`: 2–3 real mistakes, shown as `"what they said" → "better version"`, with a 3–6 word reason. Focus on grammar, word choice and fluency patterns that come up again and again. Teams transcription errors are not the speaker's mistakes: if a line looks garbled, skip it.
+   - `good`: every concrete thing they did well (no limit, no repeats), quoting their own words where possible (a good phrase, a clear explanation, a good question).
+   - `improve`: every clear mistake (no limit; list a repeated kind of mistake once, most useful first), shown as `"what they said" → "better version"`, with a 3–6 word reason. Focus on grammar, word choice and fluency patterns that come up again and again. Teams transcription errors are not the speaker's mistakes: if a line looks garbled, skip it.
    - `tips`: 1–2 useful phrases or a small practice idea for next time.
    - `minutes` (from attendance) and `turns` (from the parser).
 

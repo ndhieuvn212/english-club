@@ -328,8 +328,8 @@ const AUTO_PROMPT_ = [
   '',
   'items: one entry for every speaker listed as a member, using the speaker name exactly as listed.',
   '- summary: one warm sentence about their part in the session.',
-  '- good: 2-3 concrete things they did well. Where you quote, copy their exact words in double quotes.',
-  '- improve: up to 3 real mistakes. said = their exact words copied from the transcript (a short phrase), better = the natural version, why = a 3-6 word reason. Leave the list empty if there is nothing clear.',
+  '- good: every concrete thing they did well, as many points as the transcript supports, with no limit. Each point must be different. Where you quote, copy their exact words in double quotes.',
+  '- improve: every clear mistake, with no limit. Go through all of their lines from start to end. If the same kind of mistake comes back, list it once with the clearest example. Put the most useful points first. said = their exact words copied from the transcript (a short phrase), better = the natural version, why = a 3-6 word reason. Leave the list empty if there is nothing clear.',
   '- tips: 1-2 useful phrases or a small practice idea.',
   'People who said little still get a friendly note and an easy way to join in more.',
   '',
@@ -450,8 +450,8 @@ function checkReport_(data, talk) {
     const quotesOk = t => (String(t).match(/["“][^"”]+["”]/g) || []).every(q => has(q) || bad(q));
     items.push({
       email: p.email, name: p.name, turns: p.turns, summary: String(it.summary || '').trim(),
-      good: clean(it.good, 3).filter(quotesOk),
-      improve: arr(it.improve).filter(x => x && (has(x.said) || bad('"' + x.said + '"')) && norm(x.said) !== norm(x.better)).slice(0, 3)
+      good: clean(it.good).filter(quotesOk),
+      improve: arr(it.improve).filter(x => x && (has(x.said) || bad('"' + x.said + '"')) && norm(x.said) !== norm(x.better))
         .map(x => '"' + String(x.said).trim() + '" → "' + String(x.better).trim() + '" (' + String(x.why).trim() + ')'),
       tips: clean(it.tips, 2),
     });
