@@ -208,6 +208,17 @@ window.MockApi = (function () {
     },
     approve(db, p, u) { return setStatus(db, p, u, 'approved'); },
     reject(db, p, u) { return setStatus(db, p, u, 'rejected'); },
+    addToSession(db, p, u) {
+      const w = mondayOf(p.weekStart), slot = slotAt(db, w, p.slotId);
+      if (!slot || slot.type === 'all') throw new Error('Session not found');
+      if (slotDate(w, slot.day) + 'T' + slot.start <= vnNow()) throw new Error('This session has already started or ended');
+      const m = db.members.find(x => x.email === p.email);
+      if (!m) throw new Error('Member not found');
+      const regs = active(db, w, slot.slotId);
+      if (regs.some(r => r.email === m.email)) throw new Error(m.name + ' is already in this session');
+      db.registrations.push({ id: uid(), weekStart: w, slotId: slot.slotId, email: m.email, name: m.name, topic: '', status: 'approved', createdAt: vnNow() });
+      return { week: weekData(db, w, u), warnings: [], message: 'Added ' + m.name + (regs.length + 1 > slot.capacity ? ' (over capacity)' : '') + ' · demo: no Teams invite' };
+    },
     importAttendance(db, p, u) {
       const w = mondayOf(p.weekStart), s = slotAt(db, w, p.slotId);
       let n = 0;
@@ -368,7 +379,7 @@ window.MockApi = (function () {
     return { week: weekData(db, p.weekStart, u), warnings: [], message: (status === 'approved' ? 'Approved ' : 'Rejected ') + ids.length + ' sign-up(s)' };
   }
 
-  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback'];
+  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback', 'addToSession'];
 
   async function call(action, payload, token) {
     await new Promise(r => setTimeout(r, 150));

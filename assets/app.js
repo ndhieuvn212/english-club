@@ -597,6 +597,7 @@
       <div class="cap ${lv}"><div class="bar"><i style="width:${Math.min(100, n / cap * 100)}%"></i></div><b>${n}/${cap}</b> signed up</div>
       <h4>Members & topics</h4>
       <ul class="people">${people}</ul>
+      ${addMemberBox(s, past, active)}
       ${isAdmin() && !weekStarted() && regs.some(r => r.status === 'pending') ? `<div class="admin-row"><button class="btn ok" data-act="approve-slot" data-slot="${s.slotId}">Approve &amp; lock all</button></div>` : ''}
       ${joinBox(s)}${myFbBox(s)}${meetingTools(s, past)}
       ${me}
@@ -705,6 +706,20 @@
       attendees: emails.join(','),
     };
     return 'https://teams.microsoft.com/l/meeting/new?' + Object.keys(q).map(k => k + '=' + encodeURIComponent(q[k])).join('&');
+  }
+
+  // Tutor: add a member to a session that hasn't started yet – also after the week is locked.
+  // The sign-up is locked right away; if the invite was already sent, the Teams meeting is updated for them.
+  function addMemberBox(s, past, active) {
+    if (!isAdmin() || past) return '';
+    const inSlot = new Set(active.map(r => r.email));
+    const opts = (S.data.members || []).filter(m => !inSlot.has(m.email)).sort((a, b) => a.name.localeCompare(b.name));
+    if (!opts.length) return '';
+    const sent = lastSent(s.slotId);
+    return `<div class="admin-row add-member"><div class="row">
+        <select id="add-member" aria-label="Member to add"><option value="">➕ Add a member…</option>${opts.map(m => `<option value="${esc(m.email)}">${esc(m.name)}</option>`).join('')}</select>
+        <button class="btn ok sm" data-act="add-member" data-slot="${s.slotId}">Add &amp; lock</button></div>
+        <p class="muted small">${sent ? 'The invite for this session was already sent – the person you add gets the Teams invite for the same meeting. Reject does not change the Teams meeting.' : 'The person you add is included when the invite is sent.'}</p></div>`;
   }
 
   function meetingTools(s, past) {
@@ -1228,6 +1243,11 @@
     'cancel-reg': el => { if (confirm('Cancel your sign-up for this session?')) mutate('cancel', { id: el.dataset.id }); },
     approve: el => mutate('approve', { ids: [el.dataset.id] }),
     reject: el => { if (confirm('Reject this sign-up?')) mutate('reject', { ids: [el.dataset.id] }); },
+    'add-member': el => {
+      const sel = $('#add-member');
+      if (!sel || !sel.value) return toast('Pick a member to add', 'warn');
+      mutate('addToSession', { slotId: el.dataset.slot, email: sel.value });
+    },
     'approve-slot': el => mutate('approve', { ids: S.data.registrations.filter(r => r.slotId === el.dataset.slot && r.status === 'pending').map(r => r.id) }),
     'approve-all': () => mutate('approve', { ids: S.data.registrations.filter(r => r.status === 'pending').map(r => r.id) }),
     'approve-selected': () => {

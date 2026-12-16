@@ -168,8 +168,17 @@ Tab **Admin → Weekly report** → chọn 1 ngày trong tuần → **Generate r
    Subject `triggerBody()?['subject']`, Body `triggerBody()?['content']`, Start `triggerBody()?['start']`, End `triggerBody()?['end']` (dùng **fx**), Time zone UTC+07 (Bangkok/Hanoi, hoặc *SE Asia Standard Time*), Calendar id `Calendar`, Advanced → Required attendees `triggerBody()?['attendees']` → **Save** → copy URL của trigger.
 2. Sheet `Config`: dán URL vào `MEETING_FLOW_URL`. Nếu flow dùng múi giờ UTC thì đặt `MEETING_TIMES = utc`.
 3. Tab **Admin → 📅 Teams meetings**: **🤖 Send N invite(s)** (cả tuần) hoặc **🤖 Send invite** từng buổi. Mỗi lần gửi (kể cả gửi lại / lỗi) là 1 dòng trong sheet `Meetings`: gửi lúc nào, ai gửi, gửi cho những email nào, kết quả. Xem trên web ở **📜 Send history** (tab Admin và trong cửa sổ từng buổi). Buổi đã gửi thì không gửi lại, trừ khi bấm **Send again**. Muốn gửi lại từ đầu (vd. sau khi sửa flow): bấm **↺ Reset** ở buổi đó hoặc **↺ Reset week** – chỉ đánh dấu "chưa gửi", không xoá lịch sử và không huỷ gì trong Teams.
-4. Tự gửi lúc 00:05 thứ Hai: chạy hàm `setupMeetingTrigger` 1 lần trong Apps Script và đặt `AUTO_SEND_MEETINGS = true`.
+4. Tự gửi lúc 00:05 thứ Hai (ngay sau khi tuần tự khoá lúc 00:00): chạy hàm `setupMeetingTrigger` 1 lần trong Apps Script và đặt `AUTO_SEND_MEETINGS = true` (hoặc gọi API `setupAutoMeetings` bằng tài khoản Tutor – làm cả hai việc). **Đang bật từ 15/12/2026.** Buổi nào đã gửi rồi thì không gửi lại.
 5. Link **🎥 Join** trên web: trong flow, sau bước *Create a Teams meeting* (bên trong For each) thêm **Google Sheets → Insert row** vào sheet này, tab `Meetings`: `weekStart` = `items('For_each')?['weekStart']`, `slotId` = `items('For_each')?['slotId']`, `status` = `link`, `note` = `body('Create_a_Teams_meeting')?['onlineMeeting']?['joinUrl']`. Web hiện nút **🎥 Join Teams meeting** cho mọi người trong cửa sổ buổi học (và 🎥 trên lịch).
+
+### Tutor thêm người vào buổi đã khoá
+
+Mở 1 buổi chưa diễn ra trên lịch (tutor/admin) → ô **➕ Add a member…** → chọn người → **Add & lock**. Làm được cả khi tuần đã khoá; đăng ký được khoá luôn, vượt số chỗ vẫn thêm được (có báo). Muốn bỏ 1 người khỏi buổi đã khoá: nút **Reject** cạnh tên (không đụng tới cuộc họp Teams – xoá họ trong Outlook/Teams nếu cần).
+
+- Buổi **chưa gửi** lời mời: người mới được mời trong lần gửi tiếp theo (00:05 thứ Hai hoặc bấm 🤖 Send).
+- Buổi **đã gửi** lời mời: backend gọi flow *English Club – Update meeting* để thêm người đó vào **cuộc họp có sẵn** (cùng link; Outlook gửi lời mời cho người mới và bản "updated" cho người cũ). Mỗi lần cập nhật là 1 dòng `updated` / `update failed` trong sheet `Meetings`.
+
+**Flow *English Club – Update meeting*** (Power Automate, tài khoản đã tạo các cuộc họp): trigger *When a Teams webhook request is received* → **Office 365 Outlook – Get events (V4)**: Calendar `Calendar`, Filter Query (fx) `concat('subject eq ''', replace(triggerBody()?['oldSubject'], '''', ''''''), '''')`, Order By `createdDateTime desc`, Top Count `1` → **Update event (V4)**: Calendar `Calendar`, Id (fx) `first(body('Get_events_(V4)')?['value'])?['id']`, Subject `triggerBody()?['subject']`, Start `@{triggerBody()?['start']}`, End `@{triggerBody()?['end']}`, Time zone `(UTC+07:00) Bangkok, Hanoi, Jakarta`, Required attendees (⚙ → Use dynamic content) `@{triggerBody()?['attendees']}`. Không điền Body để giữ link Teams. Bật flow, copy URL của trigger vào `UPDATE_MEETING_FLOW_URL` trong sheet `Config`. App gửi: `weekStart, slotId, subject, oldSubject, start, end, attendees, content`.
 
 ### Điểm danh tự động từ Teams (nút **Get from Teams**)
 
