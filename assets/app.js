@@ -133,6 +133,7 @@
   const slotById = id => S.data.slots.find(s => s.slotId === id);
   const slotDate = s => addDays(S.data.weekStart, DAYS.indexOf(s.day));
   const isPast = s => slotDate(s) + 'T' + s.start <= nowStr();
+  const stCls = st => (st === 'approved' ? 'locked' : st); // locked (blue) must not look like attended (green)
   const ST = { pending: 'Signed up', approved: '🔒 Locked', rejected: 'Rejected', cancelled: 'Cancelled' };
   const activeRegs = id => S.data.registrations.filter(r => r.slotId === id && (r.status === 'pending' || r.status === 'approved'));
   const myReg = id => S.data.registrations.find(r => r.slotId === id && r.email === S.user.email && r.status !== 'rejected');
@@ -374,7 +375,7 @@
     const list = picks.length ? picks.map(({ r, s }) => {
       return `<li>
         <button class="linkish" data-act="open" data-slot="${s.slotId}"><b>${esc(s.label)}</b> · ${s.day} ${dm(slotDate(s))} · ${s.start}–${s.end}</button>
-        <span class="chip ${effSt(r)}">${ST[effSt(r)]}</span>
+        <span class="chip ${stCls(effSt(r))}">${ST[effSt(r)]}</span>
         ${r.topic ? `<span class="topic">“${esc(r.topic)}”</span>` : ''}
       </li>`;
     }).join('') : '<li class="muted">You haven&rsquo;t picked any sessions this week – click a time slot on the calendar to sign up.</li>';
@@ -510,7 +511,7 @@
       const regs = r.regs.slice().sort((a, b) => order[a.slotId] - order[b.slotId]);
       const chips = regs.map(x => {
         const s = slotById(x.slotId);
-        return `<button class="chip ${x.st} rs" data-act="open" data-slot="${s.slotId}" title="${LABEL[x.st]}">${x.st === 'absent' ? '✗ ' : x.st === 'attended' ? '✓ ' : x.st === 'approved' ? '🔒 ' : ''}${esc(s.label)} · ${s.day} ${s.start}</button>`;
+        return `<button class="chip ${stCls(x.st)} rs" data-act="open" data-slot="${s.slotId}" title="${LABEL[x.st]}">${x.st === 'absent' ? '✗ ' : x.st === 'attended' ? '✓ ' : x.st === 'approved' ? '🔒 ' : ''}${esc(s.label)} · ${s.day} ${s.start}</button>`;
       }).join('') || '<span class="muted small">No sessions yet</span>';
       return `<li class="${r.email === S.user.email ? 'me' : ''} ${r.n ? '' : 'none'}">
         <span class="rk ${r.rank && r.rank <= 3 ? 'medal' : ''}">${r.rank ? medal(r.rank) : '–'}</span>
@@ -523,7 +524,7 @@
     <section class="card roster">
       <div class="sec-head"><div><h3>🏆 Sign-up ranking this week</h3>
         <p class="muted small">${signed} member${signed === 1 ? '' : 's'} signed up · ${total} sign-up${total === 1 ? '' : 's'}${absentTotal ? ` · <b class="bad-t">${absentTotal} absence${absentTotal === 1 ? '' : 's'}</b>` : ''} · target ${min} sessions/person. Most sessions on top.</p></div>
-        <div class="rs-legend small"><span class="chip attended">✓ Attended</span><span class="chip absent">✗ Absent</span><span class="chip pending">Signed up</span><span class="chip approved">🔒 Locked</span></div></div>
+        <div class="rs-legend small"><span class="chip attended">✓ Attended</span><span class="chip absent">✗ Absent</span><span class="chip pending">Signed up</span><span class="chip locked">🔒 Locked</span></div></div>
       <ul class="roster-list">${items}</ul>
     </section>`;
   }
@@ -590,7 +591,7 @@
         <span class="avatar sm">${esc(String(r.name || '?').split(/\s+/).map(w => w[0]).slice(-2).join('').toUpperCase())}</span>
         <div class="who-t"><b>${esc(r.name)}${r.email === S.user.email ? ' (you)' : ''}</b>
           ${r.topic ? `<span class="topic">“${esc(r.topic)}”</span>` : '<span class="muted small">No topic yet</span>'}</div>
-        <span class="chip ${effSt(r)}">${ST[effSt(r)] || r.status}</span>
+        <span class="chip ${stCls(effSt(r))}">${ST[effSt(r)] || r.status}</span>
         ${isAdmin() ? `<span class="acts">
           ${effSt(r) !== 'approved' && r.status !== 'rejected' ? `<button class="btn xs ok" data-act="approve" data-id="${r.id}">Approve &amp; lock</button>` : ''}
           ${r.status !== 'rejected' ? `<button class="btn xs danger" data-act="reject" data-id="${r.id}">Reject</button>` : ''}
@@ -601,7 +602,7 @@
     if (mine) {
       me = `
         <div class="me-box">
-          <h4>Your sign-up <span class="chip ${effSt(mine)}">${ST[effSt(mine)] || mine.status}</span></h4>
+          <h4>Your sign-up <span class="chip ${stCls(effSt(mine))}">${ST[effSt(mine)] || mine.status}</span></h4>
           <label>Topic you want to discuss
             <textarea id="topic" maxlength="200" rows="2" ${canEdit ? '' : 'disabled'} placeholder="e.g. ${esc(TOPIC_IDEAS[0])}">${esc(mine.topic)}</textarea></label>
           ${canEdit ? `<div class="row">
