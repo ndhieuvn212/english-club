@@ -23,6 +23,7 @@ const SHEETS = {
   MeetingLinks: ['weekStart', 'slotId', 'joinUrl', 'subject', 'createdAt'],
   TeamsAttendance: ['weekStart', 'slotId', 'members', 'events', 'fetchedAt'],
   Feedback: ['id', 'weekStart', 'slotId', 'email', 'name', 'minutes', 'turns', 'summary', 'good', 'improve', 'tips', 'status', 'createdBy', 'createdAt', 'updatedAt', 'publishedAt', 'sentAt'],
+  AutoReports: ['weekStart', 'slotId', 'status', 'tries', 'requestedAt', 'attRequestedAt', 'startedAt', 'jobKey', 'manual', 'note', 'updatedAt'],
   SessionReports: ['weekStart', 'slotId', 'summary', 'support', 'updatedBy', 'updatedAt'],
   WeeklyProgress: ['id', 'weekStart', 'email', 'name', 'summary', 'improved', 'focus', 'status', 'createdBy', 'createdAt', 'updatedAt', 'sentAt'],
   MonthlyReview: ['month', 'email', 'name', 'team', 'registered', 'approved', 'attended', 'attendanceRate', 'weeksMetTarget', 'weeks', 'rating', 'comment', 'reviewedBy', 'updatedAt'],
@@ -42,6 +43,11 @@ const DEFAULT_CONFIG = [
   ['ATTEND_FLOW_URL', '', 'URL của flow Power Automate "English Club – Get attendance" (đọc danh sách người đã vào họp từ Teams). Để trống = tắt nút "Get from Teams"'],
   ['MESSAGE_FLOW_URL', '', 'URL của flow Power Automate "English Club – Send message" (gửi góp ý vào chat Teams của từng người). Để trống = tắt nút gửi Teams'],
   ['UPDATE_MEETING_FLOW_URL', '', 'URL của flow Power Automate "English Club – Update meeting" (thêm người vào cuộc họp Teams đã gửi khi tutor thêm người vào buổi). Để trống = tắt'],
+  ['AUTO_REPORTS', 'false', 'Tự động sau buổi học (điểm danh, session report, góp ý): false = tắt, draft = chỉ lưu nháp, true = công bố và gửi Teams cho từng người sau 1 tiếng'],
+  ['TRANSCRIPT_FLOW_URL', '', 'URL của flow Power Automate "English Club – Get transcript" (đọc transcript từ OneDrive). Cần cho AUTO_REPORTS'],
+  ['CLAUDE_TASK_URL', '', 'Fire URL của tác vụ cloud "English Club report" (claude.ai/code/routines → Edit → Trigger → API). Cần cho AUTO_REPORTS và nút Process'],
+  ['CLAUDE_TASK_TOKEN', '', 'Token của trigger API đó (chỉ hiện 1 lần khi tạo)'],
+  ['AUTO_REPORT_OWNER', '', 'Email Teams của người nhận tin báo khi report tự động đã gửi hoặc bị lỗi. Để trống = không báo'],
   ['AUTO_SEND_MEETINGS', 'false', 'true = 00:05 thứ Hai tự gửi lời mời họp Teams cho cả tuần (cần chạy setupMeetingTrigger 1 lần)'],
 ];
 
@@ -59,7 +65,8 @@ const DEFAULT_SLOTS = [
   ['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE'],
 ];
 
-const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback', 'saveReport', 'sendFeedback', 'progressData', 'saveProgress', 'publishProgress', 'sendProgress', 'deleteProgress', 'fetchTeamsAttendance', 'teamsAttendancePreview', 'applyTeamsAttendance', 'addToSession', 'setupAutoMeetings'];
+const KEY_ACTIONS = ['login', 'autoJob', 'autoResult']; // không cần token: login tự kiểm tra mật khẩu, auto* tự kiểm tra jobKey
+const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback', 'saveReport', 'sendFeedback', 'progressData', 'saveProgress', 'publishProgress', 'sendProgress', 'deleteProgress', 'fetchTeamsAttendance', 'teamsAttendancePreview', 'applyTeamsAttendance', 'addToSession', 'setupAutoMeetings', 'setupAutoReports', 'processReport', 'checkAutoReports'];
 
 /* =============================================================
  * Setup & triggers (chạy tay trong editor)
@@ -156,7 +163,7 @@ function doPost(e) {
     const fn = ACTIONS[req.action];
     if (!fn) throw new Error('Unknown action: ' + req.action);
     let user = null;
-    if (req.action !== 'login') {
+    if (KEY_ACTIONS.indexOf(req.action) < 0) {
       user = verifyToken_(req.token);
       if (ADMIN_ACTIONS.indexOf(req.action) >= 0 && user.role !== 'admin') throw new Error('Only admins can do this');
     }
@@ -310,6 +317,30 @@ const ACTIONS = {
       const n = ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'sendMeetingsJob').length;
       return { message: 'Auto-send ' + (p.off ? 'off' : 'on') + ' · Monday 00:05 trigger(s): ' + n };
     }
+  },
+
+  autoJob(p) { return autoJob_(p); },
+  autoResult(p) { return autoResult_(p); },
+  // Nút "Process" trong Session report: lấy transcript, nhờ Claude viết report.
+  processReport(p, user) { const r = processReport_(p); return Object.assign(r, r.open ? {} : { week: weekData_(p.weekStart, user) }); },
+
+  checkAutoReports(p) { return checkAutoReports_(p); },
+
+  // Bật/tắt tự động sau buổi học. mode: 'false' | 'draft' | 'true'. Trả về các ô Config còn thiếu.
+  setupAutoReports(p, user) {
+    const mode = lc_(p.mode);
+    if (['false', 'draft', 'true'].indexOf(mode) < 0) throw new Error('mode must be false, draft or true');
+    ensureConfigKeys_();
+    sheet_('AutoReports');
+    const cfg = cfg_();
+    const missing = autoMissing_(cfg);
+    if (mode !== 'false' && missing.length) throw new Error('Fill these in the Config sheet first: ' + missing.join(', '));
+    const sh = sheet_('Config');
+    const i = sh.getDataRange().getValues().findIndex(r => String(r[0]) === 'AUTO_REPORTS');
+    sh.getRange(i + 1, 2).setValue(mode);
+    autoFolder_(); // flow Get transcript cần thư mục này có sẵn
+    if (mode !== 'false') setupAutoReportsTrigger_();
+    return { mode: mode, missing: missing, message: 'Automatic reports: ' + mode };
   },
 
   importAttendance(p, user) {
@@ -1256,7 +1287,7 @@ function fbOut_(f, extra) {
     id: f.id, weekStart: f.weekStart, slotId: String(f.slotId), email: lc_(f.email), name: f.name,
     minutes: f.minutes, turns: f.turns, summary: String(f.summary || '').replace(/^'/, ''),
     good: lines(f.good), improve: lines(f.improve), tips: lines(f.tips),
-    status: lc_(f.status || 'draft'), publishedAt: f.publishedAt, updatedAt: f.updatedAt,
+    status: lc_(f.status || 'draft'), publishedAt: f.publishedAt, sentAt: f.sentAt || '', updatedAt: f.updatedAt,
   }, extra || {});
 }
 

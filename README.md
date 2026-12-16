@@ -209,6 +209,18 @@ Sau buổi họp, app hỏi Teams xem ai đã vào cuộc gọi rồi điểm da
 - Báo *"Teams has no finished call"*: cuộc gọi chưa kết thúc, hoặc sau buổi có hơn 50 tin nhắn trong chat của cuộc họp (flow chỉ đọc 50 tin mới nhất). Trường hợp này dùng file CSV.
 - Người không có trong sheet `Members` (khách, email lạ) được liệt kê riêng và bỏ qua.
 
+### Session report tự động (nút **⚙️ Process** và `AUTO_REPORTS`)
+
+Code: `apps-script/AutoReports.gs`. Luồng: flow "English Club – Get transcript" đọc transcript của lần ghi hình và lưu tạm 1 file vào thư mục Google Drive `English Club transcripts` → backend gọi tác vụ cloud của Claude ("English Club report", chạy bằng gói Claude, không cần API key hay bật máy) → Claude lấy transcript qua action `autoJob`, nộp report qua `autoResult` bằng khoá dùng riêng cho buổi đó → backend bỏ các câu trích không đúng lời người nói, lưu report, xoá file tạm.
+
+- Admin → 📝 Session report → chọn buổi đã kết thúc và chưa có report → **⚙️ Process**. Có thể đóng trang, việc vẫn chạy tiếp.
+- `AUTO_REPORTS` trong `Config`: `false` = chỉ chạy khi bấm nút (lưu nháp), `draft` = tự chạy sau mỗi buổi và lưu nháp, `true` = tự chạy, publish và gửi Teams từ 1 tiếng sau buổi học (bấm Process thì gửi ngay khi xong). Đổi bằng API `setupAutoReports {mode}` để trigger 15 phút được tạo luôn.
+- Cần trong `Config`: `TRANSCRIPT_FLOW_URL`, `CLAUDE_TASK_URL`, `CLAUDE_TASK_TOKEN`, `ATTEND_FLOW_URL`, `MESSAGE_FLOW_URL`. `AUTO_REPORT_OWNER` (tuỳ chọn) = email nhận tin báo xong / lỗi.
+- Flow "English Club – Get transcript" (webhook Teams): SharePoint *Send an HTTP request* lấy danh sách file trong `Aufnahmen` → *Filter array* theo `recordingKey` (tên cuộc họp + ngày) → với mỗi bản ghi: lấy id transcript, lấy nội dung JSON, *Google Drive Create file* vào `English Club transcripts`. Lịch sử chạy của flow giữ nội dung khoảng 28 ngày.
+- Môi trường cloud của tác vụ Claude phải cho phép `script.google.com` và `script.googleusercontent.com`.
+- Thử kết nối mà không lưu/gửi gì: API `checkAutoReports {weekStart, slotId}` (tài khoản Tutor), vài chục giây sau gọi lại với `since` = `requestedAt` nhận được.
+- Trạng thái từng buổi nằm trong sheet `AutoReports`. Buổi đã có report hoặc góp ý thì không bị ghi đè và không gửi.
+
 ### Góp ý học tập sau buổi họp (📝 Feedback)
 Mục đích: mỗi người biết mình **làm tốt gì**, **cần khắc phục gì** và **nên thử gì buổi sau**. Không chấm điểm, không xếp hạng. Tutor duyệt và công bố.
 1. Trong buổi họp: **More (⋯) → Record and transcribe → Start transcription**.

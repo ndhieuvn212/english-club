@@ -319,6 +319,13 @@ window.MockApi = (function () {
       }).sort((a, b) => (b.weekStart + b.date).localeCompare(a.weekStart + a.date));
       return { items };
     },
+    processReport(db, p, u) {
+      const joined = (db.attendance || []).filter(x => x.weekStart === mondayOf(p.weekStart) && x.slotId === p.slotId && x.present);
+      if (p.start) return { status: 'writing', note: '', open: true };
+      const items = joined.map(x => ({ slotId: p.slotId, email: x.email, summary: 'Demo note.', good: ['You asked good questions.'], improve: [], tips: ['Try "How about you?"'] }));
+      const r = actions.saveFeedback(db, { weekStart: p.weekStart, slotId: p.slotId, items }, u);
+      return { status: 'done', note: 'Saved as drafts – check and send them in Admin', open: false, week: r.week };
+    },
     saveFeedback(db, p, u) {
       db.feedback = db.feedback || [];
       let added = 0, updated = 0, week = p.weekStart ? mondayOf(p.weekStart) : '';
@@ -379,7 +386,7 @@ window.MockApi = (function () {
     return { week: weekData(db, p.weekStart, u), warnings: [], message: (status === 'approved' ? 'Approved ' : 'Rejected ') + ids.length + ' sign-up(s)' };
   }
 
-  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback', 'addToSession'];
+  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback', 'addToSession', 'processReport'];
 
   async function call(action, payload, token) {
     await new Promise(r => setTimeout(r, 150));
