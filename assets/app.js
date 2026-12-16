@@ -70,19 +70,49 @@
   }
 
   async function loadWeek() {
+    const week = S.week, saved = savedWeek(week);
+    if (saved) S.data = saved; // show the last known week at once, then refresh it
+    S.stale = true; typed = false;
+    setBusy(true); render();
     try {
-      setBusy(true);
-      S.data = await api('getWeek', { weekStart: S.week });
-      S.week = S.data.weekStart;
-      if (S.data.user) { S.user = S.data.user; localStorage.setItem('ec_user', JSON.stringify(S.user)); }
-    } catch (e) { handleErr(e); } finally { setBusy(false); render(); }
+      const data = await api('getWeek', { weekStart: week });
+      if (S.week !== week || !S.token) return; // the user moved on to another week
+      if (S.stale) setWeek(data); // a save in the meantime already brought newer data
+    } catch (e) { if (S.week === week) handleErr(e); } finally { if (S.week === week) { S.stale = false; setBusy(false); renderSoon(); } }
+  }
+
+  function setWeek(data) {
+    S.data = data; S.week = data.weekStart; S.stale = false;
+    if (data.user) { S.user = data.user; localStorage.setItem('ec_user', JSON.stringify(S.user)); }
+    keepWeek();
+  }
+
+  /* The last few weeks stay in this browser until sign-out, so the calendar opens without waiting */
+  const weeks = () => { try { return JSON.parse(localStorage.getItem('ec_weeks') || '{}'); } catch (e) { return {}; } };
+  function savedWeek(week) {
+    const d = weeks()[week];
+    return d && S.user && d.user && d.user.email === S.user.email && d.user.role === S.user.role ? Object.assign(d, { now: vnNow() }) : null;
+  }
+  function keepWeek() {
+    const all = weeks();
+    all[S.data.weekStart] = S.data;
+    Object.keys(all).sort().slice(0, -4).forEach(k => { if (k !== S.data.weekStart) delete all[k]; });
+    try { localStorage.setItem('ec_weeks', JSON.stringify(all)); } catch (e) { localStorage.removeItem('ec_weeks'); }
+  }
+  /* A background refresh must not wipe a text the user is typing: then the new data shows at the next render */
+  let typed = false;
+  document.addEventListener('input', e => { if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) typed = true; });
+  function renderSoon() {
+    const a = document.activeElement;
+    if (S.token && (typed || (a && /^(INPUT|TEXTAREA)$/.test(a.tagName)))) { const u = document.querySelector('.updating'); if (u) u.remove(); return; }
+    render();
   }
 
   async function mutate(action, payload, okMsg) {
     try {
       setBusy(true);
-      const r = await api(action, Object.assign({ weekStart: S.week }, payload));
-      if (r && r.week) S.data = r.week;
+      const r = await api(action, Object.assign({ weekStart: S.data ? S.data.weekStart : S.week }, payload));
+      if (r && r.week) { S.data = r.week; if (r.week.weekStart === S.week) S.stale = false; keepWeek(); }
       (r && r.warnings || []).forEach(w => toast(w, 'warn'));
       if (r && r.message) toast(r.message, 'ok'); else if (okMsg) toast(okMsg, 'ok');
       return r;
@@ -91,7 +121,7 @@
 
   function logout() {
     S.token = ''; S.user = null; S.data = null; S.modal = null; S.review = null; S.fb = null; S.tab = 'calendar';
-    localStorage.removeItem('ec_token'); localStorage.removeItem('ec_user');
+    localStorage.removeItem('ec_token'); localStorage.removeItem('ec_user'); localStorage.removeItem('ec_weeks');
     render();
   }
 
@@ -166,7 +196,7 @@
       <div>
         <h1>${esc(CFG.CLUB_NAME || 'ENGLISH CLUB')} – Weekly Calendar</h1>
         <p class="sub">${esc(CFG.TIMEZONE_LABEL || 'GMT+7')} · ${d ? d.memberCount : '–'} members · ${CFG.SESSION_MINUTES || 60} minutes/session
-          ${DEMO ? '<span class="pill demo">DEMO MODE</span>' : ''}</p>
+          ${DEMO ? '<span class="pill demo">DEMO MODE</span>' : ''}${S.stale ? '<span class="updating" role="status"> · Updating…</span>' : ''}</p>
       </div>
       <div class="who">
         <span class="avatar">${esc(initials)}</span>
@@ -964,7 +994,7 @@
         if (!S.user) return;
         r = await api('processReport', { weekStart: week, slotId });
       }
-      if (r.week && S.data && S.data.weekStart === week) S.data = r.week;
+      if (r.week && S.data && S.data.weekStart === week) { S.data = r.week; keepWeek(); }
       if (r.open) toast('Still working – check again in about 15 minutes', 'warn');
       else toast(r.status === 'done' ? (r.note || 'Report ready') : 'No report: ' + (r.note || r.status), r.status === 'done' ? 'ok' : 'err');
     } catch (e) { handleErr(e); } finally { S.proc = null; render(); }
@@ -1459,16 +1489,16 @@
     if (e.target.id !== 'login-form') return;
     e.preventDefault();
     const f = new FormData(e.target);
+    let first = null;
     try {
       setBusy(true);
-      const r = await api('login', { name: String(f.get('name')).trim(), password: String(f.get('password')).trim() });
+      const r = await api('login', { name: String(f.get('name')).trim(), password: String(f.get('password')).trim(), weekStart: defaultWeek() });
       S.token = r.token; S.user = r.user;
       localStorage.setItem('ec_token', r.token); localStorage.setItem('ec_user', JSON.stringify(r.user));
-      S.week = defaultWeek();
+      S.week = defaultWeek(); first = r.week;
     } catch (err) { handleErr(err); setBusy(false); return; }
     setBusy(false);
-    render();
-    loadWeek();
+    if (first) { setWeek(first); render(); } else loadWeek();
   });
 
   render();

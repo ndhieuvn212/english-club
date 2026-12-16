@@ -65,6 +65,8 @@ const DEFAULT_SLOTS = [
   ['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE'],
 ];
 
+// Mỗi sheet đọc 1 lần cho cả yêu cầu. Chỉ gồm hành động chỉ đọc, hoặc chỉ ghi bằng append_/update_/deleteRows_ bên trong withLock_.
+const READ_ACTIONS = ['getWeek', 'login', 'myFeedback', 'progressData', 'register', 'updateTopic', 'cancel', 'approve', 'reject'];
 const KEY_ACTIONS = ['login', 'autoJob', 'autoResult']; // không cần token: login tự kiểm tra mật khẩu, auto* tự kiểm tra jobKey
 const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback', 'saveReport', 'sendFeedback', 'progressData', 'saveProgress', 'publishProgress', 'sendProgress', 'deleteProgress', 'fetchTeamsAttendance', 'teamsAttendancePreview', 'applyTeamsAttendance', 'addToSession', 'setupAutoMeetings', 'setupAutoReports', 'processReport', 'checkAutoReports'];
 
@@ -158,19 +160,24 @@ function doGet() {
 
 function doPost(e) {
   let out;
+  const t0 = Date.now();
   try {
     const req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     const fn = ACTIONS[req.action];
     if (!fn) throw new Error('Unknown action: ' + req.action);
-    let user = null;
-    if (KEY_ACTIONS.indexOf(req.action) < 0) {
-      user = verifyToken_(req.token);
-      if (ADMIN_ACTIONS.indexOf(req.action) >= 0 && user.role !== 'admin') throw new Error('Only admins can do this');
-    }
-    out = { ok: true, data: fn(req.payload || {}, user) };
+    const run = () => {
+      let user = null;
+      if (KEY_ACTIONS.indexOf(req.action) < 0) {
+        user = verifyToken_(req.token);
+        if (ADMIN_ACTIONS.indexOf(req.action) >= 0 && user.role !== 'admin') throw new Error('Only admins can do this');
+      }
+      return fn(req.payload || {}, user);
+    };
+    out = { ok: true, data: READ_ACTIONS.indexOf(req.action) >= 0 ? readOnce_(run) : run() };
   } catch (err) {
     out = { ok: false, error: String((err && err.message) || err) };
   }
+  out.ms = Date.now() - t0;
   return json_(out);
 }
 
@@ -198,7 +205,8 @@ const ACTIONS = {
       throw new Error(found.length > 1 ? 'Several members share this name – ask an admin to fix the names in the Members sheet' : 'Wrong name or password');
     }
     const m = found[0];
-    return { token: makeToken_(m.email), user: publicUser_(m) };
+    const user = publicUser_(m);
+    return { token: makeToken_(m.email), user: user, week: p.weekStart ? weekData_(p.weekStart, user) : null };
   },
 
   getWeek(p, user) {
@@ -1072,7 +1080,9 @@ function reviewCard_(month, rows, withComments, user) {
  * Week data
  * ============================================================= */
 
-function weekData_(weekStart, user) {
+function weekData_(weekStart, user) { return readOnce_(() => weekDataNow_(weekStart, user)); }
+
+function weekDataNow_(weekStart, user) {
   const week = weekStart ? mondayOf_(weekStart) : mondayOf_(todayVN_());
   const isAdmin = user.role === 'admin';
   const cfg = cfg_();
@@ -1497,14 +1507,52 @@ function sheet_(name) {
   return SpreadsheetApp.getActive().getSheetByName(name) || ensureSheet_(name);
 }
 
+/**
+ * Trong fn mỗi sheet chỉ đọc 1 lần (đọc sheet là phần chậm nhất). append_/update_/deleteRows_ làm sheet đó được đọc lại;
+ * withLock_ đọc lại tất cả sau khi giữ khoá. Không ghi sheet bằng cách khác bên trong fn.
+ */
+let READ_ = null;
+function readOnce_(fn) {
+  if (READ_) return fn();
+  READ_ = {};
+  preload_();
+  try { return fn(); } finally { READ_ = null; }
+}
+
+/** Đọc mọi sheet của trang lịch trong 1 lượt gọi Sheets API (thay vì 2 lượt cho mỗi sheet). Lỗi thì rows_ tự đọc từng sheet như cũ. */
+const PRELOAD = ['Members', 'Config', 'SlotOverrides', 'Slots', 'Registrations', 'Attendance', 'Meetings', 'MeetingLinks', 'Feedback', 'SessionReports', 'AutoReports', 'WeeklyProgress'];
+function preload_() {
+  try {
+    SpreadsheetApp.flush(); // Sheets API chỉ thấy những gì đã ghi xong
+    const res = Sheets.Spreadsheets.Values.batchGet(SpreadsheetApp.getActive().getId(),
+      { ranges: PRELOAD.map(n => "'" + n + "'"), valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING' });
+    const plain = /^(\d{4}-\d\d-\d\d.*|\d\d:\d\d)?$/;
+    (res.valueRanges || []).forEach((vr, i) => {
+      const pad = v => (typeof v === 'string' ? v.replace(/^(\d{4}-\d\d-\d\d) (\d:\d\d)/, '$1 0$2') : v); // "2026-12-16 9:43:13"
+      const rows = toRows_((vr.values || []).map(r => r.map(pad)));
+      // Ô được Sheets lưu kiểu ngày/giờ có thể hiện khác định dạng của app: sheet đó đọc theo cách cũ
+      const odd = rows.some(o => ['weekStart', 'date', 'start', 'end'].some(k => o[k] !== undefined && !plain.test(String(o[k]))));
+      if (!odd) READ_[PRELOAD[i]] = rows;
+    });
+  } catch (e) { console.warn('preload: ' + e); }
+}
+
 function rows_(name) {
-  const values = sheet_(name).getDataRange().getValues();
+  if (!READ_) return readRows_(name);
+  return (READ_[name] || (READ_[name] = readRows_(name))).slice();
+}
+
+function readRows_(name) {
+  return toRows_(sheet_(name).getDataRange().getValues());
+}
+
+function toRows_(values) {
   const head = values.shift() || [];
   const out = [];
   values.forEach((r, i) => {
     if (r.every(c => c === '')) return;
     const o = { _row: i + 2 };
-    head.forEach((k, j) => { o[k] = norm_(r[j]); });
+    head.forEach((k, j) => { o[k] = norm_(r[j] === undefined ? '' : r[j]); });
     if (o.id !== undefined && o.id !== '') o.id = String(o.id); // an all-digit id is stored by Sheets as a number
     out.push(o);
   });
@@ -1524,10 +1572,12 @@ function norm_(v) {
 }
 
 function append_(name, obj) {
+  if (READ_) delete READ_[name];
   sheet_(name).appendRow(SHEETS[name].map(h => (obj[h] === undefined || obj[h] === null ? '' : obj[h])));
 }
 
 function update_(name, row, patch) {
+  if (READ_) delete READ_[name];
   const sh = sheet_(name);
   const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
   Object.keys(patch).forEach(k => {
@@ -1539,12 +1589,16 @@ function update_(name, row, patch) {
 function deleteRows_(name, pred) {
   const sh = sheet_(name);
   rows_(name).filter(pred).map(r => r._row).sort((a, b) => b - a).forEach(n => sh.deleteRow(n));
+  if (READ_) delete READ_[name];
 }
 
 function withLock_(fn) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
-  try { return fn(); } finally { lock.releaseLock(); }
+  try {
+    if (READ_) { READ_ = {}; preload_(); } // người khác có thể vừa ghi trong lúc chờ khoá
+    return fn();
+  } finally { lock.releaseLock(); }
 }
 
 function cfg_() {
