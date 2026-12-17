@@ -394,7 +394,20 @@
   }
 
   /* A cake on days with a birthday – the API sends only the days, no names */
-  const bdayTag = day => (S.data.birthdays || []).includes(day) ? '<span class="bday" role="img" aria-label="Birthday" title="Birthday">🎂</span>' : '';
+  const BDAY_FUN = [
+    'Someone levelled up today! 🎮 Find out who – in English, of course.',
+    'Warning: free cake possible. Practise saying “Just a small piece, please” 🍰',
+    'Somebody here is now a newer version. No bugs found (yet) 🐛',
+    'Secret birthday detected 🕵️ Ask around. Accept only answers in English!',
+    'Today, one of us may skip grammar rules. Just today. 😎',
+    'Calories don’t count today. It’s in the documentation 📄🎂',
+    'Sing “Happy Birthday”. Bad singing is a feature, not a bug 🎤',
+  ];
+  const bdayTag = day => {
+    if (!(S.data.birthdays || []).includes(day)) return '';
+    const n = Date.parse(addDays(S.data.weekStart, DAYS.indexOf(day))) / 864e5; // the same day always shows the same line
+    return `<span class="bday" role="img" aria-label="Birthday" title="${BDAY_FUN[n % BDAY_FUN.length]}">🎂</span>`;
+  };
 
   function calendarView() {
     const d = S.data;
