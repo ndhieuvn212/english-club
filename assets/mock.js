@@ -93,6 +93,7 @@ window.MockApi = (function () {
       config: { MIN_PER_WEEK, REG_OPEN_WEEKS_AHEAD: AHEAD, AUTO_APPROVE: false },
       memberCount: db.members.length,
       birthdays: ['TUE', 'SUN'],
+      holidays: [{ day: 'TUE', name: 'Demo holiday' }, { day: 'FRI', name: 'Tết Nguyên Đán (Mùng 1)' }],
       members: admin ? db.members.map(m => ({ email: m.email, name: m.name, team: m.team, invite: !m.teams ? m.email : m.teams.includes('@') ? m.teams : m.teams + '@cisbox.com' })) : [],
       slots: weekSlots(db, week).filter(s => !s.off),
       removedSlots: admin ? weekSlots(db, week).filter(s => s.off).map(s => Object.assign(s, { off: s.moved })) : [],

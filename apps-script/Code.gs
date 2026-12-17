@@ -26,6 +26,7 @@ const SHEETS = {
   AutoReports: ['weekStart', 'slotId', 'status', 'tries', 'requestedAt', 'attRequestedAt', 'startedAt', 'jobKey', 'manual', 'note', 'updatedAt'],
   SessionReports: ['weekStart', 'slotId', 'summary', 'support', 'updatedBy', 'updatedAt'],
   WeeklyProgress: ['id', 'weekStart', 'email', 'name', 'summary', 'improved', 'focus', 'status', 'createdBy', 'createdAt', 'updatedAt', 'sentAt'],
+  Holidays: ['date', 'name'],
   Visits: ['id', 'date', 'email', 'name', 'start', 'end', 'minutes'],
   MonthlyReview: ['month', 'email', 'name', 'team', 'registered', 'approved', 'attended', 'attendanceRate', 'weeksMetTarget', 'weeks', 'rating', 'comment', 'reviewedBy', 'updatedAt'],
 };
@@ -69,7 +70,7 @@ const DEFAULT_SLOTS = [
 // Mỗi sheet đọc 1 lần cho cả yêu cầu. Chỉ gồm hành động chỉ đọc, hoặc chỉ ghi bằng append_/update_/deleteRows_ bên trong withLock_.
 const READ_ACTIONS = ['getWeek', 'login', 'myFeedback', 'progressData', 'register', 'updateTopic', 'cancel', 'approve', 'reject'];
 const KEY_ACTIONS = ['login', 'autoJob', 'autoResult']; // không cần token: login tự kiểm tra mật khẩu, auto* tự kiểm tra jobKey
-const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback', 'saveReport', 'sendFeedback', 'progressData', 'saveProgress', 'publishProgress', 'sendProgress', 'deleteProgress', 'fetchTeamsAttendance', 'teamsAttendancePreview', 'applyTeamsAttendance', 'addToSession', 'setupAutoMeetings', 'setupAutoReports', 'processReport', 'checkAutoReports', 'saveDobs'];
+const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback', 'saveReport', 'sendFeedback', 'progressData', 'saveProgress', 'publishProgress', 'sendProgress', 'deleteProgress', 'fetchTeamsAttendance', 'teamsAttendancePreview', 'applyTeamsAttendance', 'addToSession', 'setupAutoMeetings', 'setupAutoReports', 'processReport', 'checkAutoReports', 'saveDobs', 'addHolidays'];
 
 /* =============================================================
  * Setup & triggers (chạy tay trong editor)
@@ -354,6 +355,17 @@ const ACTIONS = {
         append_('Visits', { id: id, date: Utilities.formatDate(from, TZ, 'yyyy-MM-dd'), email: user.email, name: user.name, start: time(from), end: time(now), minutes: minutes });
       }
       return { ok: true };
+    });
+  },
+
+  /** Thêm ngày lễ vào sheet Holidays: {items: [{date: 'yyyy-MM-dd', name}]}. Ngày đã có trong sheet thì giữ nguyên (có thể đã sửa tay). */
+  addHolidays(p) {
+    return withLock_(() => {
+      const have = rows_('Holidays').map(h => isoDate_(h.date));
+      const add = (p.items || []).filter(h => /^\d{4}-\d\d-\d\d$/.test(String(h.date)) && h.name && have.indexOf(h.date) < 0);
+      add.forEach(h => append_('Holidays', { date: h.date, name: safeCell_(h.name) }));
+      SpreadsheetApp.flush();
+      return { added: add.length, all: rows_('Holidays').map(h => ({ date: isoDate_(h.date), name: h.name })) };
     });
   },
 
@@ -1138,6 +1150,18 @@ function reviewCard_(month, rows, withComments, user) {
 
 function weekData_(weekStart, user) { return readOnce_(() => weekDataNow_(weekStart, user)); }
 
+/** Ngày lễ trong tuần (sheet Holidays, sửa tay được): [{day, name}]. Ngày nhận cả yyyy-MM-dd, dd/MM/yyyy và ô kiểu ngày của Sheets. */
+function holidays_(week) {
+  if (!READ_.Holidays && !SpreadsheetApp.getActive().getSheetByName('Holidays')) return [];
+  const list = rows_('Holidays').map(h => ({ date: isoDate_(h.date), name: String(h.name || '').trim() || 'Holiday' }));
+  return DAYS.map((day, i) => ({ day: day, name: list.filter(h => h.date === addDays_(week, i)).map(h => h.name).join(' · ') })).filter(h => h.name);
+}
+
+function isoDate_(v) {
+  const s = String(v || '').trim(), m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+  return m ? m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2) : s.slice(0, 10);
+}
+
 /** Những ngày trong tuần có sinh nhật (cột Members.dob), vd. ['SUN']. Không trả về tên hay năm sinh. dob trống = không hiện. */
 function birthdays_(week) {
   const mds = rows_('Members').filter(m => isActive_(m) && /^\d{4}-\d\d-\d\d$/.test(String(m.dob || ''))).map(m => m.dob.slice(5));
@@ -1185,6 +1209,7 @@ function weekDataNow_(weekStart, user) {
     },
     memberCount: members.length,
     birthdays: birthdays_(week),
+    holidays: holidays_(week),
     members: isAdmin ? members.map(m => ({ email: lc_(m.email), name: m.name, team: m.team, invite: inviteEmail_(m, cfg) })) : [],
     slots, removedSlots, registrations: regs, attendance,
     meetingLinks: meetingLinks_(week),
@@ -1588,7 +1613,7 @@ function readOnce_(fn) {
 }
 
 /** Đọc mọi sheet của trang lịch trong 1 lượt gọi Sheets API (thay vì 2 lượt cho mỗi sheet). Lỗi thì rows_ tự đọc từng sheet như cũ. */
-const PRELOAD = ['Members', 'Config', 'SlotOverrides', 'Slots', 'Registrations', 'Attendance', 'Meetings', 'MeetingLinks', 'Feedback', 'SessionReports', 'AutoReports', 'WeeklyProgress'];
+const PRELOAD = ['Members', 'Config', 'SlotOverrides', 'Slots', 'Registrations', 'Attendance', 'Meetings', 'MeetingLinks', 'Feedback', 'SessionReports', 'AutoReports', 'WeeklyProgress', 'Holidays'];
 function preload_() {
   try {
     SpreadsheetApp.flush(); // Sheets API chỉ thấy những gì đã ghi xong

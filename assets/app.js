@@ -433,6 +433,10 @@
     'Calories don’t count today. It’s in the documentation 📄🎂',
     'Sing “Happy Birthday”. Bad singing is a feature, not a bug 🎤',
   ];
+  /* Public holidays come from the Holidays sheet */
+  const holiday = day => ((S.data.holidays || []).find(h => h.day === day) || {}).name || '';
+  const holTag = day => holiday(day) ? `<span class="hol" title="${esc(holiday(day))}">${esc(holiday(day))}</span>` : '';
+
   const bdayTag = day => {
     if (!(S.data.birthdays || []).includes(day)) return '';
     const n = Date.parse(addDays(S.data.weekStart, DAYS.indexOf(day))) / 864e5; // the same day always shows the same line
@@ -448,12 +452,12 @@
     const today = nowStr().slice(0, 10);
     const heads = DAYS.map((day, i) => {
       const date = addDays(d.weekStart, i);
-      return `<div class="dh ${date === today ? 'today' : ''}"><b>${day}</b><small>${dm(date)}</small>${bdayTag(day)}</div>`;
+      return `<div class="dh ${date === today ? 'today' : ''} ${holiday(day) ? 'holiday' : ''}"><b>${day}</b><small>${dm(date)}</small>${holTag(day)}${bdayTag(day)}</div>`;
     }).join('');
     const times = Array.from({ length: hours + 1 }, (_, i) => `<div class="t" style="top:${i * ROW}px">${pad(H0 + i)}:00</div>`).join('');
     const cols = DAYS.map((day, i) => {
       const date = addDays(d.weekStart, i);
-      return `<div class="dc ${date === today ? 'today' : ''}">${d.slots.filter(s => s.day === day).map(s => slotBlock(s, H0)).join('')}</div>`;
+      return `<div class="dc ${date === today ? 'today' : ''} ${holiday(day) ? 'holiday' : ''}">${d.slots.filter(s => s.day === day).map(s => slotBlock(s, H0)).join('')}</div>`;
     }).join('');
     const work = H0 <= 9 && H1 >= 18
       ? `<div class="work" style="top:${(9 - H0) * ROW}px;height:${9 * ROW}px"><b>WORKING HOURS</b><span>09:00–18:00</span></div>` : '';
@@ -468,6 +472,7 @@
         <span><i class="sw full"></i>Full</span>
         ${d.slots.some(s => s.type === 'all') ? '<span><i class="sw all"></i>All Members</span>' : ''}
         ${isTutor() ? '' : '<span><i class="sw mine"></i>Your sessions</span>'}
+        ${(d.holidays || []).length ? '<span><i class="sw holiday"></i>Public holiday</span>' : ''}
       </div>
       <div class="cal-scroll">
         <div class="cal">
@@ -494,9 +499,9 @@
     const days = DAYS.map((day, i) => {
       const date = addDays(d.weekStart, i);
       const slots = d.slots.filter(s => s.day === day).sort((a, b) => toMin(a.start) - toMin(b.start));
-      if (!slots.length) return '';
-      return `<div class="ag-day ${date === today ? 'today' : ''}">
-        <div class="ag-dh"><b>${DAY_LONG[day]}</b><small>${dm(date)}${date === today ? ' · Today' : ''}</small>${bdayTag(day)}</div>
+      if (!slots.length && !holiday(day)) return '';
+      return `<div class="ag-day ${date === today ? 'today' : ''} ${holiday(day) ? 'holiday' : ''}">
+        <div class="ag-dh"><b>${DAY_LONG[day]}</b><small>${dm(date)}${date === today ? ' · Today' : ''}</small>${holTag(day)}${bdayTag(day)}</div>
         ${slots.map(agendaSlot).join('')}
       </div>`;
     }).join('');
