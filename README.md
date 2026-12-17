@@ -51,7 +51,7 @@ Reset dữ liệu demo: mở DevTools console → `MockApi.reset(); location.rel
    |---|---|
    | `Config` | `MIN_PER_WEEK` (2), `AUTO_APPROVE` (false), `ATTEND_MIN_MINUTES` (20), `REG_OPEN_WEEKS_AHEAD` (1) |
    | `Slots` | 10 buổi small group + 1 buổi All Members như lịch gốc. Sửa giờ / sức chứa (`capacity`) / tắt buổi (`active`) trực tiếp ở đây |
-   | `Members` | `email, name, team, role (admin/member/tutor), active, teams` – cột `teams` là Teams ID (vd. `hieu.nguyen`, tự thêm `@` + `TEAMS_EMAIL_DOMAIN`) hoặc email Teams đầy đủ, dùng để mời họp; để trống thì dùng `email` – **thêm 14 thành viên vào đây**. Cột `name` dùng để đăng nhập (mật khẩu = tên), nên tên không được trùng. Sửa tên admin cho đúng người |
+   | `Members` | `email, name, team, role (admin/member/tutor), active, teams, dob` – cột `teams` là Teams ID (vd. `hieu.nguyen`, tự thêm `@` + `TEAMS_EMAIL_DOMAIN`) hoặc email Teams đầy đủ, dùng để mời họp; để trống thì dùng `email`; `dob` (tuỳ chọn) là ngày sinh `yyyy-MM-dd`, chỉ lưu trong sheet, web không hiển thị – **thêm 14 thành viên vào đây**. Cột `name` dùng để đăng nhập (mật khẩu = tên), nên tên không được trùng. Sửa tên admin cho đúng người |
    | `Registrations` | Mỗi lượt đăng ký: tuần, buổi, chủ đề, trạng thái `pending` (đã đăng ký, chưa khoá) / `approved` (đã khoá) / `rejected` / `cancelled` |
    | `Attendance` | Điểm danh: số phút, có mặt, nguồn (`csv/manual/teams`) |
    | `MonthlyReview` | Báo cáo + điểm/nhận xét cuối tháng |

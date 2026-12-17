@@ -15,7 +15,7 @@ const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 const SHEETS = {
   Config: ['key', 'value', 'note'],
   Slots: ['slotId', 'label', 'day', 'start', 'end', 'type', 'capacity', 'active'],
-  Members: ['email', 'name', 'team', 'role', 'active', 'teams'],
+  Members: ['email', 'name', 'team', 'role', 'active', 'teams', 'dob'],
   Registrations: ['id', 'weekStart', 'slotId', 'email', 'name', 'topic', 'status', 'createdAt', 'updatedAt', 'approvedBy', 'approvedAt'],
   Attendance: ['weekStart', 'slotId', 'date', 'email', 'name', 'minutes', 'present', 'source', 'updatedAt'],
   SlotOverrides: ['weekStart', 'slotId', 'scope', 'day', 'start', 'end', 'updatedBy', 'updatedAt', 'off'],
@@ -68,7 +68,7 @@ const DEFAULT_SLOTS = [
 // Mỗi sheet đọc 1 lần cho cả yêu cầu. Chỉ gồm hành động chỉ đọc, hoặc chỉ ghi bằng append_/update_/deleteRows_ bên trong withLock_.
 const READ_ACTIONS = ['getWeek', 'login', 'myFeedback', 'progressData', 'register', 'updateTopic', 'cancel', 'approve', 'reject'];
 const KEY_ACTIONS = ['login', 'autoJob', 'autoResult']; // không cần token: login tự kiểm tra mật khẩu, auto* tự kiểm tra jobKey
-const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback', 'saveReport', 'sendFeedback', 'progressData', 'saveProgress', 'publishProgress', 'sendProgress', 'deleteProgress', 'fetchTeamsAttendance', 'teamsAttendancePreview', 'applyTeamsAttendance', 'addToSession', 'setupAutoMeetings', 'setupAutoReports', 'processReport', 'checkAutoReports'];
+const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback', 'saveReport', 'sendFeedback', 'progressData', 'saveProgress', 'publishProgress', 'sendProgress', 'deleteProgress', 'fetchTeamsAttendance', 'teamsAttendancePreview', 'applyTeamsAttendance', 'addToSession', 'setupAutoMeetings', 'setupAutoReports', 'processReport', 'checkAutoReports', 'saveDobs'];
 
 /* =============================================================
  * Setup & triggers (chạy tay trong editor)
@@ -333,6 +333,26 @@ const ACTIONS = {
   processReport(p, user) { const r = processReport_(p); return Object.assign(r, r.open ? {} : { week: weekData_(p.weekStart, user) }); },
 
   checkAutoReports(p) { return checkAutoReports_(p); },
+
+  /** Ghi ngày sinh vào cột Members.dob: {items: [{email, name, dob: 'yyyy-MM-dd'}]}. Chỉ lưu trong sheet, không trả về cho web. */
+  saveDobs(p) {
+    return withLock_(() => {
+      ensureHeaders_('Members');
+      const sh = sheet_('Members'), col = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].indexOf('dob') + 1, cfg = cfg_();
+      sh.getRange(1, col, sh.getMaxRows(), 1).setNumberFormat('@'); // giữ dạng chữ, không đổi thành ngày
+      const members = rows_('Members'), saved = [], unknown = [];
+      (p.items || []).forEach(it => {
+        const m = findMember_(members, it.email, cfg) || findMember_(members, it.name, cfg);
+        if (!m || !/^(19|20)\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(String(it.dob))) { unknown.push(it.name || it.email); return; }
+        update_('Members', m, { dob: it.dob });
+        saved.push(m.name);
+      });
+      SpreadsheetApp.flush();
+      const now = rows_('Members');
+      return { saved: saved, unknown: unknown, without: now.filter(m => isActive_(m) && !m.dob).map(m => m.name),
+        wrong: (p.items || []).filter(it => { const m = findMember_(now, it.email, cfg) || findMember_(now, it.name, cfg); return m && String(m.dob) !== it.dob; }).map(it => it.name) };
+    });
+  },
 
   // Bật/tắt tự động sau buổi học. mode: 'false' | 'draft' | 'true'. Trả về các ô Config còn thiếu.
   setupAutoReports(p, user) {
