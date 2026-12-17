@@ -170,8 +170,9 @@ textarea { resize: vertical; }
 .dh small { color: var(--muted); font-size: 12px; }
 .dh.today b { color: var(--brand); }
 .dh.today small { background: var(--brand); color: #fff; border-radius: 99px; padding: 0 7px; }
-.bday { font-size: 18px; line-height: 1; cursor: help; }
-.dh .bday { display: block; margin-top: 4px; }
+.bday { font-size: 20px; line-height: 1; cursor: pointer; background: none; border: 0; padding: 6px; margin: -6px 0; }
+.bday:hover { transform: scale(1.2); }
+.dh .bday { display: block; margin: 0 auto -6px; }
 .times { position: relative; }
 .times .t { position: absolute; right: 8px; transform: translateY(-50%); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .times .t:first-child { transform: none; }
@@ -274,6 +275,7 @@ label.btn { margin: 0; color: var(--ink); font-size: 14px; }
 .toast.ok { background: #14532d; }
 .toast.warn { background: #7a4b00; }
 .toast.err { background: #8f1d17; }
+.toast.party { background: #fff1d6; color: #5c3a00; border: 1px solid #f3d9a4; font-size: 15px; font-weight: 600; text-align: center; }
 .toast.out { opacity: 0; }
 
 @keyframes fade { from { opacity: 0; } }

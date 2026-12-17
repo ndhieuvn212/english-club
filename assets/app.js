@@ -436,7 +436,7 @@
   const bdayTag = day => {
     if (!(S.data.birthdays || []).includes(day)) return '';
     const n = Date.parse(addDays(S.data.weekStart, DAYS.indexOf(day))) / 864e5; // the same day always shows the same line
-    return `<span class="bday" role="img" aria-label="Birthday" title="${BDAY_FUN[n % BDAY_FUN.length]}">🎂</span>`;
+    return `<button type="button" class="bday" data-act="bday" aria-label="Birthday" title="${BDAY_FUN[n % BDAY_FUN.length]}">🎂</button>`;
   };
 
   function calendarView() {
@@ -1181,8 +1181,9 @@
     el.className = 'toast ' + (type || '');
     el.textContent = msg;
     $('#toast-root').appendChild(el);
-    setTimeout(() => el.classList.add('out'), type === 'warn' || type === 'err' ? 6000 : 3000);
-    setTimeout(() => el.remove(), type === 'warn' || type === 'err' ? 6500 : 3500);
+    const ms = ['warn', 'err', 'party'].includes(type) ? 6000 : 3000;
+    setTimeout(() => el.classList.add('out'), ms);
+    setTimeout(() => el.remove(), ms + 500);
   }
 
   /* ---------- weekly progress (Sunday review) ---------- */
@@ -1268,6 +1269,7 @@
   /* ---------- events ---------- */
   const handlers = {
     logout,
+    bday: el => { document.querySelectorAll('.toast.party').forEach(t => t.remove()); toast(el.title, 'party'); },
     tab: el => { S.tab = el.dataset.tab; if (S.tab === 'feedback') { S.fb = null; loadMyFb(); } render(); },
     'fb-goto': el => { S.fbSlot = el.dataset.slot; S.modal = null; S.tab = 'admin'; render(); setTimeout(() => { const x = $('.fb-help'); if (x) x.closest('.card').scrollIntoView({ behavior: 'smooth' }); }, 50); },
     'fb-save': el => {
@@ -1417,7 +1419,7 @@
 
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
-    if (!el || S.busy && el.dataset.act !== 'close') return;
+    if (!el || S.busy && !['close', 'bday'].includes(el.dataset.act)) return;
     const h = handlers[el.dataset.act];
     if (!h || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && el.type !== 'checkbox')) return;
     if (el.dataset.act === 'att' || el.dataset.act === 'csv' || el.dataset.act === 'fb-file' || el.dataset.act === 'pg-file') return; // handled on change
