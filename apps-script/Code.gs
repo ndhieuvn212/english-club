@@ -922,8 +922,10 @@ function importAttendanceFile_(week, slotId, requestedAt) {
     throw new Error('The attendance file from Teams is not valid JSON (' + file.getName() + ') – check the File content expression of the flow');
   }
   const members = (Array.isArray(d.members) ? d.members : []).map(m => ({ userId: m && m.userId, email: m && m.email, displayName: m && m.displayName }));
-  // Chỉ cần sự kiện "call ended" (có danh sách người đã vào); bỏ phần còn lại để không vượt giới hạn 50.000 ký tự/ô.
-  const events = (Array.isArray(d.events) ? d.events : []).filter(ev => ev && String(ev['@odata.type'] || '').indexOf('callEndedEventMessageDetail') >= 0);
+  // Chỉ cần sự kiện "call ended" (có danh sách người đã vào) và id của "call started"; bỏ phần còn lại để không vượt giới hạn 50.000 ký tự/ô.
+  const isType = (ev, t) => ev && String(ev['@odata.type'] || '').indexOf(t) >= 0, all = Array.isArray(d.events) ? d.events : [];
+  const events = all.filter(ev => isType(ev, 'callEndedEventMessageDetail'))
+    .concat(all.filter(ev => isType(ev, 'callStartedEventMessageDetail')).map(ev => ({ '@odata.type': ev['@odata.type'], callId: ev.callId })));
   const sh = sheet_('TeamsAttendance');
   sh.getRange('A:E').setNumberFormat('@');
   append_('TeamsAttendance', { weekStart: week, slotId: slotId, members: JSON.stringify(members), events: JSON.stringify(events), fetchedAt: "'" + requestedAt }); // dấu ' để Sheets giữ dạng chữ, không đổi thành ngày giờ
@@ -950,11 +952,15 @@ function teamsAttendance_(week, slotId, since) {
   const parse = v => { try { const x = JSON.parse(String(v || '[]')); return Array.isArray(x) ? x : []; } catch (e) { return []; } };
   const idToEmail = {};
   parse(row.members).forEach(m => { if (m && m.userId) idToEmail[m.userId] = lc_(m.email || ''); });
-  const ids = {};
-  let calls = 0;
+  const ids = {}, started = {}, ended = {};
+  let calls = 0, seconds = 0;
   parse(row.events).forEach(ev => {
-    if (!ev || String(ev['@odata.type'] || '').indexOf('callEndedEventMessageDetail') < 0) return;
+    const type = String((ev && ev['@odata.type']) || '');
+    if (type.indexOf('callStartedEventMessageDetail') >= 0 && ev.callId) started[ev.callId] = true;
+    if (type.indexOf('callEndedEventMessageDetail') < 0) return;
     calls++;
+    ended[ev.callId] = true;
+    seconds += isoSeconds_(ev.callDuration);
     (ev.callParticipants || []).forEach(cp => { const u = cp && cp.participant && cp.participant.user; if (u && u.id) ids[u.id] = true; });
   });
   const cfg = cfg_();
@@ -967,7 +973,14 @@ function teamsAttendance_(week, slotId, since) {
     if (m) { if (!present.some(x => x.email === lc_(m.email))) present.push({ email: lc_(m.email), name: m.name }); }
     else unknown.push(e || id);
   });
-  return { found: true, fetchedAt: row.fetchedAt, calls: calls, present: present, unknown: unknown };
+  return { found: true, fetchedAt: row.fetchedAt, calls: calls, present: present, unknown: unknown,
+    started: Object.keys(started).length, running: Object.keys(started).some(id => !ended[id]), seconds: seconds };
+}
+
+/** "PT1H2M3.5S" -> giây. */
+function isoSeconds_(s) {
+  const m = String(s || '').match(/^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?$/);
+  return m ? (Number(m[1]) || 0) * 86400 + (Number(m[2]) || 0) * 3600 + (Number(m[3]) || 0) * 60 + (Number(m[4]) || 0) : 0;
 }
 
 /** Buổi nào đang ở trạng thái "đã gửi" (lần gửi thành công gần nhất, chưa bị reset). */

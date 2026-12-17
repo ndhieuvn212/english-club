@@ -968,8 +968,8 @@
     const ended = slotDate(s) + 'T' + s.end <= nowStr();
     const has = list.length || (S.data.reports || []).some(r => r.slotId === s.slotId);
     const running = mine ? S.proc.status : PROC_TEXT[row.status] && (!has || row.status === 'sending') ? row.status : '';
-    const mode = auto.mode === 'true' ? 'Automatic: ON – about 1 hour after each session the report is made, published and sent in Teams to everyone who spoke.'
-      : auto.mode === 'draft' ? 'Automatic: DRAFTS ONLY – about 1 hour after each session the report is made and saved here. Nothing is sent.'
+    const mode = auto.mode === 'true' ? 'Automatic: ON – about 15 minutes after each meeting ends the report is made, published and sent in Teams to everyone who spoke.'
+      : auto.mode === 'draft' ? 'Automatic: DRAFTS ONLY – about 15 minutes after each meeting ends the report is made and saved here. Nothing is sent.'
       : 'Automatic: OFF – click the button after the session.';
     const now = running ? '⏳ ' + PROC_TEXT[running] + ' You can close this page – it continues by itself.'
       : has ? '✓ This session already has a report.'

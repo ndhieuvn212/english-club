@@ -1,16 +1,22 @@
 /* =============================================================
- * Tự động sau mỗi buổi học (trigger 15 phút/lần: autoReportsJob)
- *  1. ~45 phút sau giờ kết thúc: gọi flow "Get attendance" và "Get transcript".
+ * Tự động sau mỗi buổi học (trigger 5 phút/lần: autoReportsJob)
+ *  1. Từ giờ kết thúc theo lịch: gọi flow "Get attendance" và "Get transcript". Cuộc gọi chưa kết thúc thật (họp lố giờ) hoặc
+ *     transcript chưa đủ thì 5 phút sau hỏi lại.
  *  2. Có kết quả: điểm danh, gọi tác vụ cloud của Claude (Config CLAUDE_TASK_URL / CLAUDE_TASK_TOKEN). Claude lấy transcript bằng
  *     action autoJob và nộp report bằng action autoResult, với khoá dùng riêng cho buổi đó.
- *  3. Từ 60 phút sau giờ kết thúc: lưu, công bố và gửi góp ý cho từng người (AUTO_REPORTS = true).
+ *  3. Từ 15 phút sau giờ kết thúc: lưu, công bố và gửi góp ý cho từng người (AUTO_REPORTS = true).
  * Config AUTO_REPORTS: false = tắt · draft = chỉ lưu nháp, không gửi · true = công bố và gửi.
  * Nút Process (action processReport) chạy cùng các bước này ngay, không chờ trigger.
  * Trạng thái từng buổi nằm ở sheet AutoReports. Buổi đã có report/góp ý (tutor tự làm) thì không viết đè và không gửi.
  * ============================================================= */
 
 const AUTO_ = {
-  START_MIN: 45, SEND_MIN: 60, MAX_AGE_MIN: 12 * 60, RETRY_MIN: 30, MAX_FETCH: 5, MAX_CLAUDE: 3, MAX_SEND: 3, CLAUDE_WAIT_MIN: 40,
+  START_MIN: 1, SEND_MIN: 15, MAX_AGE_MIN: 12 * 60, RETRY_MIN: 4, MAX_FETCH: 30, MAX_CLAUDE: 3, MAX_SEND: 3, CLAUDE_WAIT_MIN: 20,
+  FLOW_WAIT_SEC: 60,       // chờ flow trả kết quả trong cùng lượt chạy
+  MAX_RUNNING_MIN: 4 * 60, // quá mốc này thì không chờ cuộc gọi kết thúc nữa
+  MIN_COVER: 0.7,          // transcript ngắn hơn 70% cuộc gọi: có thể còn bản ghi đang xử lý, chờ thêm
+  MAX_PARTIAL: 6,          // nhưng chỉ chờ tối đa 6 lần (~30 phút)
+  RUNNING: 'The meeting is still running', PARTIAL: 'The transcript is not complete yet',
   FOLDER: 'English Club transcripts',
   USER: { name: 'Auto report', email: 'system', role: 'admin' },
 };
@@ -19,7 +25,7 @@ function setupAutoReportsTrigger_() {
   const sh = sheet_('AutoReports');
   if (sh.getLastRow() <= 1) sh.getRange(1, 1, 1, SHEETS.AutoReports.length).setValues([SHEETS.AutoReports]); // sheet còn trống: ghi lại hàng tiêu đề
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'autoReportsJob').forEach(t => ScriptApp.deleteTrigger(t));
-  ScriptApp.newTrigger('autoReportsJob').timeBased().everyMinutes(15).create();
+  ScriptApp.newTrigger('autoReportsJob').timeBased().everyMinutes(5).create();
 }
 
 function autoReportsJob() {
@@ -29,8 +35,8 @@ function autoReportsJob() {
   const open = rows_('AutoReports').filter(autoOpen_); // buổi đang làm dở (kể cả do bấm Process) thì luôn làm tiếp
   if (!on && !open.length) return;
   const now = Date.now();
-  transcriptFiles_('english-club-').filter(f => now - f.getDateCreated().getTime() > 24 * 3600000).forEach(eraseFile_); // không để transcript sót lại
-  const thisWeek = mondayOf_(todayVN_());
+  if (new Date(now).getMinutes() < 5) transcriptFiles_('english-club-').filter(f => now - f.getDateCreated().getTime() > 24 * 3600000).forEach(eraseFile_); // không để transcript sót lại
+  const thisWeek = mondayOf_(todayVN_()), waiting = [];
   [addDays_(thisWeek, -7), thisWeek].forEach(week => {
     const ovs = overrides_(), labels = weekLabels_(week);
     rows_('Slots').filter(isActive_).map(b => effSlot_(Object.assign({}, b, { label: labels[String(b.slotId)] || b.label }), week, ovs)).filter(s => !s.off).forEach(slot => {
@@ -38,9 +44,16 @@ function autoReportsJob() {
       const going = open.some(o => String(o.weekStart) === week && String(o.slotId) === String(slot.slotId));
       if (!going && (!on || age < AUTO_.START_MIN || age > AUTO_.MAX_AGE_MIN)) return;
       autoRun_(week, slot, cfg);
+      if (autoStatus_(week, slot) === 'new') autoRun_(week, slot, cfg); // vừa quyết định hỏi lại Teams: hỏi luôn
+      if (autoStatus_(week, slot) === 'fetching') waiting.push([week, slot]);
     });
   });
+  if (!waiting.length) return;
+  Utilities.sleep(AUTO_.FLOW_WAIT_SEC * 1000);
+  waiting.forEach(w => autoRun_(w[0], w[1], cfg));
 }
+
+function autoStatus_(week, slot) { return lc_((autoRow_(week, String(slot.slotId)) || {}).status); }
 
 function autoOpen_(r) { return ['new', 'fetching', 'writing', 'written', 'sending'].indexOf(lc_(r.status)) >= 0; }
 
@@ -87,28 +100,31 @@ function autoReportStep_(week, slot, age, mode, cfg) {
   if (status === 'done' || status === 'failed' || status === 'skipped') return;
 
   if (status === 'new') {
+    if ((st.note === AUTO_.RUNNING || st.note === AUTO_.PARTIAL) && minutesSince_(st.requestedAt) < AUTO_.RETRY_MIN) return;
     const meeting = sentMap_(week, {})[slotId];
     if (!meeting) { autoPatch_(week, slotId, { status: 'skipped', note: 'No Teams invite was sent for this session' }); return; }
     const key = recordingKey_(meeting.subject, slotDate_(week, slot.day));
     const req = stamp_(), notes = [];
     autoPatch_(week, slotId, { status: 'fetching', tries: tries + 1, requestedAt: req, attRequestedAt: '', note: '' });
-    if (!attendanceDone_(week, slotId)) {
-      try { autoPatch_(week, slotId, { attRequestedAt: ACTIONS.fetchTeamsAttendance({ weekStart: week, slotId: slotId }, AUTO_.USER).requestedAt }); }
-      catch (e) { notes.push('attendance: ' + e.message); }
-    }
+    // Luôn hỏi, kể cả khi đã điểm danh tay: kết quả còn cho biết cuộc gọi đã kết thúc chưa.
+    try { autoPatch_(week, slotId, { attRequestedAt: ACTIONS.fetchTeamsAttendance({ weekStart: week, slotId: slotId }, AUTO_.USER).requestedAt }); }
+    catch (e) { notes.push('attendance: ' + e.message); }
     if (!hasReport_(week, slotId)) {
       try { postTranscriptFlow_(cfg, { weekStart: week, slotId: slotId, requestedAt: req, recordingKey: key }); }
       catch (e) { notes.push('transcript: ' + e.message); }
     }
     if (notes.length) autoPatch_(week, slotId, { note: notes.join('; ').slice(0, 300) });
-    return; // flow cần vài chục giây: đọc kết quả ở lần chạy sau
+    return; // flow cần vài chục giây: đọc kết quả ở bước sau
   }
 
   if (status === 'fetching') {
+    const call = autoCall_(week, slotId, st);
+    if (call.running && age < AUTO_.MAX_RUNNING_MIN) { autoPatch_(week, slotId, { status: 'new', tries: Math.max(tries - 1, 0), note: AUTO_.RUNNING }); return; }
+    if (!call.found && st.attRequestedAt && tries <= 3) { autoRetryFetch_(week, slotId, st); return; } // chưa biết cuộc gọi đã kết thúc chưa
     autoAttendance_(week, slotId, st);
     if (hasReport_(week, slotId)) { // tutor đã tự làm report
       const attOk = attendanceDone_(week, slotId);
-      if (attOk || tries >= AUTO_.MAX_FETCH) autoPatch_(week, slotId, { status: 'skipped', note: 'This session already has a report – nothing was written or sent' + (attOk ? '' : '; attendance from Teams not available') });
+      if (attOk || tries >= 5) autoPatch_(week, slotId, { status: 'skipped', note: 'This session already has a report – nothing was written or sent' + (attOk ? '' : '; attendance from Teams not available') });
       else autoRetryFetch_(week, slotId, st);
       return;
     }
@@ -116,6 +132,10 @@ function autoReportStep_(week, slot, age, mode, cfg) {
     if (!entries.length) {
       if (tries < AUTO_.MAX_FETCH) { autoRetryFetch_(week, slotId, st); return; }
       autoFail_(week, slot, cfg, 'No transcript found – was "Record and transcribe" on?');
+      return;
+    }
+    if (call.seconds && entries.seconds < call.seconds * AUTO_.MIN_COVER && tries < AUTO_.MAX_PARTIAL) {
+      autoPatch_(week, slotId, { status: 'new', note: AUTO_.PARTIAL });
       return;
     }
     const talk = speakers_(week, slotId, entries, cfg);
@@ -214,6 +234,13 @@ function hasReport_(week, slotId) {
     rows_('SessionReports').some(r => r.weekStart === week && String(r.slotId) === slotId);
 }
 
+/** Kết quả Teams của lần hỏi này: đã có chưa, cuộc gọi còn đang diễn ra không, tổng số giây đã gọi. */
+function autoCall_(week, slotId, st) {
+  if (!st.attRequestedAt) return { found: false };
+  try { return ACTIONS.teamsAttendancePreview({ weekStart: week, slotId: slotId, since: String(st.attRequestedAt) }); }
+  catch (e) { console.warn('Auto call ' + week + ' ' + slotId + ': ' + e); return { found: false }; }
+}
+
 /** Đã có người điểm danh tay / CSV thì giữ nguyên. */
 function autoAttendance_(week, slotId, st) {
   if (!st.attRequestedAt || attendanceDone_(week, slotId)) return;
@@ -256,16 +283,21 @@ function eraseFile_(f) {
   try { Drive.Files.remove(f.getId()); } catch (e) { console.warn('Drive remove: ' + e); f.setTrashed(true); }
 }
 
+/** "01:01:27.33" -> giây. */
+function offsetSec_(s) { const t = String(s || '').split(':').map(Number); return t.length === 3 && !t.some(isNaN) ? t[0] * 3600 + t[1] * 60 + t[2] : 0; }
+
 /** Các dòng transcript flow đã ghi (một buổi ghi hình nhiều lần thì có nhiều file). Đọc xong là xoá file. */
 function readTranscript_(week, slotId, requestedAt) {
   const files = transcriptFiles_('english-club-transcript_' + week + '_' + slotId + '_');
   const entries = [], seen = {};
+  entries.seconds = 0; // tổng độ dài các bản ghi
   files.forEach(f => {
     const part = f.getName().split('_').slice(5).join('_'); // …_<tuần>_<slot>_<ngày>_<giờ>_<lần ghi hình>.json
     let d = null;
     try { d = JSON.parse(f.getBlob().getDataAsString().replace(/^﻿/, '')); } catch (e) { console.warn('Bad transcript file ' + f.getName()); }
     if (d && !seen[part]) {
       seen[part] = true;
+      entries.seconds += (d.entries || []).reduce((m, x) => Math.max(m, offsetSec_(x.endOffset)), 0);
       (d.entries || []).forEach(x => { const t = String(x.text || '').trim(); if (t) entries.push({ who: String(x.speakerDisplayName || '').trim() || 'Unknown', text: t }); });
     }
   });
