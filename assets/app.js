@@ -119,7 +119,37 @@
     } catch (e) { handleErr(e); return null; } finally { setBusy(false); render(); }
   }
 
+  /* ---------- visits: how often and how long the site is used (saved in the Sheet only) ---------- */
+  // Counts only while the page is visible and used in the last 5 minutes. A break of 30 minutes starts a new visit.
+  const visit = { id: '', seconds: 0, sent: -1, counted: 0, tick: Date.now(), active: Date.now() };
+  try { Object.assign(visit, JSON.parse(sessionStorage.getItem('ec_visit') || '{}')); } catch (e) { /* start a new visit */ } // reloading the page continues the visit
+  function sendVisit() {
+    if (DEMO || !S.token || !visit.id || visit.seconds <= visit.sent) return;
+    visit.sent = visit.seconds;
+    fetch(CFG.API_URL, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // keepalive: also arrives when the page is closed
+      body: JSON.stringify({ action: 'trackVisit', payload: { id: visit.id, seconds: Math.round(visit.seconds) }, token: S.token }) }).catch(() => {});
+  }
+  function countVisit() {
+    const now = Date.now(), passed = Math.min(now - visit.tick, 10000); // a sleeping computer does not count
+    visit.tick = now;
+    if (!S.token || document.visibilityState !== 'visible' || now - visit.active > 5 * 60000) return;
+    if (!visit.id || now - visit.counted > 30 * 60000) {
+      sendVisit();
+      Object.assign(visit, { id: 'v' + now.toString(36) + Math.random().toString(36).slice(2, 8).padEnd(6, '0'), seconds: 0, sent: -1 });
+    }
+    visit.seconds += passed / 1000; visit.counted = now;
+    if (visit.seconds - visit.sent >= (visit.sent < 0 ? 15 : 180)) sendVisit();
+    try { sessionStorage.setItem('ec_visit', JSON.stringify({ id: visit.id, seconds: visit.seconds, sent: visit.sent, counted: now })); } catch (e) { /* storage full or blocked */ }
+  }
+  ['pointerdown', 'pointermove', 'keydown', 'scroll'].forEach(t => document.addEventListener(t, () => { visit.active = Date.now(); }, { passive: true, capture: true }));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { sendVisit(); return; }
+    visit.tick = visit.active = Date.now();
+  });
+  setInterval(countVisit, 5000);
+
   function logout() {
+    sendVisit(); visit.id = ''; sessionStorage.removeItem('ec_visit');
     S.token = ''; S.user = null; S.data = null; S.modal = null; S.review = null; S.fb = null; S.tab = 'calendar';
     localStorage.removeItem('ec_token'); localStorage.removeItem('ec_user'); localStorage.removeItem('ec_weeks');
     render();

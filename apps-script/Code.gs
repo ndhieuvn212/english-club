@@ -26,6 +26,7 @@ const SHEETS = {
   AutoReports: ['weekStart', 'slotId', 'status', 'tries', 'requestedAt', 'attRequestedAt', 'startedAt', 'jobKey', 'manual', 'note', 'updatedAt'],
   SessionReports: ['weekStart', 'slotId', 'summary', 'support', 'updatedBy', 'updatedAt'],
   WeeklyProgress: ['id', 'weekStart', 'email', 'name', 'summary', 'improved', 'focus', 'status', 'createdBy', 'createdAt', 'updatedAt', 'sentAt'],
+  Visits: ['id', 'date', 'email', 'name', 'start', 'end', 'minutes'],
   MonthlyReview: ['month', 'email', 'name', 'team', 'registered', 'approved', 'attended', 'attendanceRate', 'weeksMetTarget', 'weeks', 'rating', 'comment', 'reviewedBy', 'updatedAt'],
 };
 
@@ -333,6 +334,28 @@ const ACTIONS = {
   processReport(p, user) { const r = processReport_(p); return Object.assign(r, r.open ? {} : { week: weekData_(p.weekStart, user) }); },
 
   checkAutoReports(p) { return checkAutoReports_(p); },
+
+  /**
+   * Ghi lượt dùng web vào sheet Visits: 1 hàng = 1 lượt vào. Web gửi tổng số giây của lượt đó vài phút 1 lần nên gửi lại không bị cộng trùng.
+   * Người dùng lấy từ token; chỉ lưu trong sheet, không trả về cho web.
+   */
+  trackVisit(p, user) {
+    const id = String(p.id || ''), sec = Math.round(Number(p.seconds));
+    if (!/^v[a-z0-9]{8,20}$/.test(id) || !(sec >= 0 && sec <= 86400)) throw new Error('Invalid visit');
+    const minutes = Math.round(sec / 6) / 10, time = d => Utilities.formatDate(d, TZ, 'HH:mm:ss'), now = new Date();
+    return withLock_(() => {
+      const ex = rows_('Visits').find(v => v.id === id);
+      if (ex) {
+        if (lc_(ex.email) !== user.email) throw new Error('Invalid visit');
+        if (minutes > Number(ex.minutes)) update_('Visits', ex, { end: time(now), minutes: minutes });
+      } else {
+        const from = new Date(now.getTime() - sec * 1000);
+        sheet_('Visits').getRange('G:G').setNumberFormat('0.0'); // số phút là số để cộng được trong Sheets
+        append_('Visits', { id: id, date: Utilities.formatDate(from, TZ, 'yyyy-MM-dd'), email: user.email, name: user.name, start: time(from), end: time(now), minutes: minutes });
+      }
+      return { ok: true };
+    });
+  },
 
   /** Ghi ngày sinh vào cột Members.dob: {items: [{email, name, dob: 'yyyy-MM-dd'}]}. Web chỉ biết ngày nào có sinh nhật (birthdays_). */
   saveDobs(p) {
