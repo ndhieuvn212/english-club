@@ -393,6 +393,9 @@
     </section>`;
   }
 
+  /* A cake on days with a birthday – the API sends only the days, no names */
+  const bdayTag = day => (S.data.birthdays || []).includes(day) ? '<span class="bday" role="img" aria-label="Birthday" title="Birthday">🎂</span>' : '';
+
   function calendarView() {
     const d = S.data;
     const starts = d.slots.map(s => toMin(s.start) / 60), ends = d.slots.map(s => toMin(s.end) / 60);
@@ -402,7 +405,7 @@
     const today = nowStr().slice(0, 10);
     const heads = DAYS.map((day, i) => {
       const date = addDays(d.weekStart, i);
-      return `<div class="dh ${date === today ? 'today' : ''}"><b>${day}</b><small>${dm(date)}</small></div>`;
+      return `<div class="dh ${date === today ? 'today' : ''}"><b>${day}</b><small>${dm(date)}</small>${bdayTag(day)}</div>`;
     }).join('');
     const times = Array.from({ length: hours + 1 }, (_, i) => `<div class="t" style="top:${i * ROW}px">${pad(H0 + i)}:00</div>`).join('');
     const cols = DAYS.map((day, i) => {
@@ -450,7 +453,7 @@
       const slots = d.slots.filter(s => s.day === day).sort((a, b) => toMin(a.start) - toMin(b.start));
       if (!slots.length) return '';
       return `<div class="ag-day ${date === today ? 'today' : ''}">
-        <div class="ag-dh"><b>${DAY_LONG[day]}</b><small>${dm(date)}${date === today ? ' · Today' : ''}</small></div>
+        <div class="ag-dh"><b>${DAY_LONG[day]}</b><small>${dm(date)}${date === today ? ' · Today' : ''}</small>${bdayTag(day)}</div>
         ${slots.map(agendaSlot).join('')}
       </div>`;
     }).join('');

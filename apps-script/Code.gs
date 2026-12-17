@@ -334,7 +334,7 @@ const ACTIONS = {
 
   checkAutoReports(p) { return checkAutoReports_(p); },
 
-  /** Ghi ngày sinh vào cột Members.dob: {items: [{email, name, dob: 'yyyy-MM-dd'}]}. Chỉ lưu trong sheet, không trả về cho web. */
+  /** Ghi ngày sinh vào cột Members.dob: {items: [{email, name, dob: 'yyyy-MM-dd'}]}. Web chỉ biết ngày nào có sinh nhật (birthdays_). */
   saveDobs(p) {
     return withLock_(() => {
       ensureHeaders_('Members');
@@ -1115,6 +1115,16 @@ function reviewCard_(month, rows, withComments, user) {
 
 function weekData_(weekStart, user) { return readOnce_(() => weekDataNow_(weekStart, user)); }
 
+/** Những ngày trong tuần có sinh nhật (cột Members.dob), vd. ['SUN']. Không trả về tên hay năm sinh. dob trống = không hiện. */
+function birthdays_(week) {
+  const mds = rows_('Members').filter(m => isActive_(m) && /^\d{4}-\d\d-\d\d$/.test(String(m.dob || ''))).map(m => m.dob.slice(5));
+  return DAYS.filter((day, i) => {
+    const date = addDays_(week, i), md = date.slice(5);
+    const leapDay = md === '02-28' && addDays_(date, 1).slice(5) === '03-01'; // sinh 29/02, năm không nhuận: 28/02
+    return mds.indexOf(md) >= 0 || (leapDay && mds.indexOf('02-29') >= 0);
+  });
+}
+
 function weekDataNow_(weekStart, user) {
   const week = weekStart ? mondayOf_(weekStart) : mondayOf_(todayVN_());
   const isAdmin = user.role === 'admin';
@@ -1151,6 +1161,7 @@ function weekDataNow_(weekStart, user) {
       AUTO_APPROVE: bool_(cfg.AUTO_APPROVE),
     },
     memberCount: members.length,
+    birthdays: birthdays_(week),
     members: isAdmin ? members.map(m => ({ email: lc_(m.email), name: m.name, team: m.team, invite: inviteEmail_(m, cfg) })) : [],
     slots, removedSlots, registrations: regs, attendance,
     meetingLinks: meetingLinks_(week),
