@@ -1764,6 +1764,11 @@ function weekLabels_(week) {
     const ovs = overrides_(), sent = sentMap_(week, {}), out = {}, used = {};
     const slots = rows_('Slots').filter(isActive_).map(b => effSlot_(b, week, ovs)).sort(byTime_);
     slots.forEach(s => { out[String(s.slotId)] = s.label; });
+    // "Weekly review" vào Chủ nhật cuối cùng của tháng là "Monthly review" (đã gửi lời mời thì giữ tên trong lời mời)
+    slots.filter(s => /^weekly review$/i.test(String(s.label).trim()) && s.day === 'SUN').forEach(s => {
+      const date = slotDate_(week, 'SUN'), m = sent[String(s.slotId)];
+      if (date.slice(0, 7) !== addDays_(date, 7).slice(0, 7) && !(m && /weekly review/i.test(String(m.subject)))) out[String(s.slotId)] = 'Monthly review';
+    });
     const numbered = slots.filter(s => s.type !== 'all' && /^Session \d+$/.test(String(s.label).trim()));
     numbered.forEach(s => {
       const m = sent[String(s.slotId)] && String(sent[String(s.slotId)].subject).match(/ – (Session \d+) \(/);

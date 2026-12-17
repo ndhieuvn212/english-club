@@ -213,7 +213,7 @@ Sau buổi họp, app hỏi Teams xem ai đã vào cuộc gọi rồi điểm da
 
 ### Số thứ tự buổi học
 
-Các buổi tên "Session N" được đánh số lại 1, 2, 3… theo ngày giờ trong từng tuần (`weekLabels_` trong `Code.gs`), nên số ghi trong sheet `Slots` không quan trọng. Buổi đã gửi lời mời Teams giữ số trong lời mời. Tên khác ("All Members", "Weekly review") giữ nguyên.
+Các buổi tên "Session N" được đánh số lại 1, 2, 3… theo ngày giờ trong từng tuần (`weekLabels_` trong `Code.gs`), nên số ghi trong sheet `Slots` không quan trọng. Buổi đã gửi lời mời Teams giữ số trong lời mời. Buổi "Weekly review" rơi vào Chủ nhật cuối cùng của tháng tự đổi tên thành "Monthly review". Tên khác ("All Members") giữ nguyên.
 
 ### Session report tự động (nút **⚙️ Check & create report** và `AUTO_REPORTS`)
 
