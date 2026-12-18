@@ -1,15 +1,24 @@
 # Setup máy mới (ở nhà)
 
-Project này **không cần build, không cần npm**. Site là file tĩnh, backend nằm trên Google Apps Script + Google Sheet. Máy mới chỉ cần lấy code về, chạy được site ở localhost và dùng được Claude Code.
+Site là file tĩnh (không cần build), backend nằm trên Google Apps Script + Google Sheet và được deploy bằng `clasp`. Làm xong các bước dưới đây, máy mới làm được mọi việc như máy công ty: sửa site, deploy backend, làm feedback từ transcript.
 
 ## 1. Cài đặt (1 lần)
 
-| Cần | Kiểm tra | Ghi chú |
-|---|---|---|
-| Git | `git --version` | macOS: `xcode-select --install` |
-| Python 3 | `python3 --version` | Chỉ dùng thư viện chuẩn, không cần `pip install` |
-| GitHub CLI (tuỳ chọn) | `gh --version` | `brew install gh` – tiện cho đăng nhập GitHub |
-| Claude Desktop | – | Đăng nhập bằng **tài khoản Claude Team của công ty** |
+```bash
+xcode-select --install
+```
+
+```bash
+brew install gh node
+```
+
+```bash
+npm install -g @google/clasp
+```
+
+Python 3 có sẵn trên macOS (`python3 --version`), chỉ dùng thư viện chuẩn, không cần `pip install`.
+
+Claude Desktop: đăng nhập bằng **tài khoản Claude Team của công ty**. Connector (Meetings, GitHub, …) đi theo tài khoản nên tự có.
 
 ## 2. Lấy code
 
@@ -21,37 +30,45 @@ gh auth login
 git clone https://github.com/ndhieuvn212/english-club.git ~/"DEV VN English"
 ```
 
-Skill `english-feedback` và `CLAUDE.md` có sẵn trong repo, nên Claude Code tự đọc được khi mở thư mục này.
+Skill `english-feedback` và `CLAUDE.md` có trong repo, Claude Code tự đọc khi mở thư mục này.
 
-## 3. Những thứ KHÔNG có trong git (phải tự làm lại)
+## 3. Những thứ KHÔNG có trong git (mỗi máy làm 1 lần)
 
-**a. `.claude/launch.json`** (để Claude mở preview site). Tạo file với nội dung:
-
-```json
-{
-  "version": "0.0.1",
-  "configurations": [
-    {
-      "name": "english-club",
-      "runtimeExecutable": "python3",
-      "runtimeArgs": ["-m", "http.server", "8765"],
-      "port": 8765
-    }
-  ]
-}
-```
-
-**b. `transcripts`**: transcript và file điểm danh là dữ liệu riêng tư, không đi theo git. Chúng nằm trong OneDrive công ty (`VN Team English/transcripts`). Trong repo, `transcripts` là symlink trỏ sang đó. Đợi OneDrive đồng bộ xong rồi chạy (dùng `$HOME` nên máy nào cũng đúng):
+**a. Transcripts (OneDrive công ty).** Đăng nhập OneDrive bằng tài khoản cisbox, đợi thư mục `VN Team English/transcripts` đồng bộ xong, rồi:
 
 ```bash
 cd ~/"DEV VN English" && ln -sn "$HOME/Library/CloudStorage/OneDrive-cisbox/VN Team English/transcripts" transcripts
 ```
 
-Chỉ chạy 1 lần mỗi máy. Nếu báo `File exists` là symlink đã có rồi, không cần làm gì. Kiểm tra: `ls transcripts/` phải thấy file. Không bỏ transcript vào email hay cloud cá nhân.
+Báo `File exists` nghĩa là symlink đã có, không sao. Kiểm tra: `ls transcripts/` phải thấy file.
 
-**c. Mật khẩu & URL**: không lưu ở máy nào cả. `ADMIN_PASSWORD` và các URL flow Power Automate chỉ nằm trong sheet `Config`. Khi Claude cần đăng nhập Tutor, nó sẽ hỏi.
+**b. `.claude/launch.json`** (để Claude mở preview site):
 
-**d. Memory của Claude Code**: lưu theo từng máy (`~/.claude/projects/...`), không chuyển sang. Những gì quan trọng đã ghi trong `CLAUDE.md`.
+```bash
+printf '{"version":"0.0.1","configurations":[{"name":"english-club","runtimeExecutable":"python3","runtimeArgs":["-m","http.server","8765"],"port":8765}]}\n' > ~/"DEV VN English"/.claude/launch.json
+```
+
+**c. clasp (deploy backend).**
+1. Đăng nhập bằng tài khoản Google **sở hữu Sheet**:
+   ```bash
+   clasp login
+   ```
+2. Tạo `.clasp.json` (đã git-ignore). Script ID lấy ở Sheet → Extensions → Apps Script → ⚙️ Project Settings → **Script ID**:
+   ```bash
+   cd ~/"DEV VN English" && printf '{ "scriptId": "%s", "rootDir": "apps-script" }\n' "DÁN_SCRIPT_ID_VÀO_ĐÂY" > .clasp.json
+   ```
+3. Kiểm tra (phải liệt kê `Code.gs`, `AutoReports.gs`, `appsscript.json`):
+   ```bash
+   cd ~/"DEV VN English" && clasp status
+   ```
+
+Apps Script API đã bật cho tài khoản này rồi (https://script.google.com/home/usersettings), không cần bật lại.
+
+**d. Browser trong Claude Desktop.** Lần đầu Claude lấy transcript từ OneDrive (thư mục *Aufnahmen*), nó sẽ mở `cbxgroup-my.sharepoint.com` trong browser pane. Đăng nhập Microsoft công ty ở đó một lần là xong.
+
+**Không cần mang theo:**
+- `ADMIN_PASSWORD` và URL flow Power Automate chỉ nằm trong sheet `Config`. Claude sẽ hỏi khi cần.
+- Memory của Claude Code là theo từng máy, nhưng cách làm đã nằm trong `CLAUDE.md` và skill `english-feedback` (kể cả việc tự lấy transcript từ OneDrive).
 
 ## 4. Chạy thử
 
@@ -59,32 +76,28 @@ Chỉ chạy 1 lần mỗi máy. Nếu báo `File exists` là symlink đã có r
 cd ~/"DEV VN English" && python3 -m http.server 8765
 ```
 
-Mở http://localhost:8765.
+Mở http://localhost:8765. `assets/config.js` trỏ vào **API thật**, cẩn thận khi bấm. Hoặc nói với Claude *"mở preview site"*.
 
-- `assets/config.js` đang trỏ vào **API thật** → thấy dữ liệu thật, cẩn thận khi bấm.
-- Muốn chơi với dữ liệu giả: tạm để `API_URL: ""` (demo mode, đăng nhập `Admin`), nhớ **không commit** thay đổi đó.
+## 5. Deploy backend
 
-Hoặc trong Claude Code chỉ cần nói *"mở preview site"*.
+Sửa file trong `apps-script/`, rồi:
 
-## 5. Sửa backend từ máy nhà
+```bash
+cd ~/"DEV VN English" && ./deploy-backend.sh "mô tả thay đổi"
+```
 
-Không cần cài gì thêm: sửa `apps-script/Code.gs` → copy vào Apps Script editor (Sheet → Extensions → Apps Script) → Save → **Deploy → Manage deployments → Edit → Version: New version → Deploy**. URL web app giữ nguyên.
+URL web app giữ nguyên. Hoặc chỉ cần bảo Claude "deploy backend".
 
-Chỉ cần đăng nhập Google bằng tài khoản đang sở hữu Sheet.
-
-<details>
-<summary>Tuỳ chọn: deploy bằng clasp thay vì copy tay</summary>
-
-1. Bật Apps Script API: https://script.google.com/home/usersettings
-2. `npm install -g @google/clasp` rồi `clasp login`
-3. Tạo `.clasp.json` (đã git-ignore) ở thư mục gốc: `{"scriptId":"<Script ID trong Project Settings>","rootDir":"apps-script"}`
-4. `./deploy-backend.sh "mô tả thay đổi"`
-</details>
-
-## 6. Checklist nhanh
+## 6. Checklist
 
 - [ ] `git pull` chạy được, `git status` sạch
+- [ ] `ls transcripts/` thấy file trong OneDrive
+- [ ] `clasp status` liệt kê 3 file trong `apps-script/`
 - [ ] http://localhost:8765 mở được và đăng nhập được
 - [ ] Claude Code mở đúng thư mục, thấy skill `english-feedback`
-- [ ] `ls transcripts/` thấy file trong OneDrive
-- [ ] Trước khi về máy công ty: commit/push những gì đã sửa, rồi `git pull` ở máy kia
+
+## Khi đổi máy
+
+- Trước khi rời máy: commit và `git push`.
+- Ngồi vào máy kia: `git pull` trước tiên.
+- Backend chỉ đổi khi deploy. Pull code về không làm thay đổi bản đang chạy.
