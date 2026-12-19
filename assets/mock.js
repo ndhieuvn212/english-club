@@ -90,7 +90,7 @@ window.MockApi = (function () {
     const regs = db.registrations.filter(r => r.weekStart === week && r.status !== 'cancelled').map(r => Object.assign({}, r));
     return {
       weekStart: week, now: vnNow(), user,
-      config: { MIN_PER_WEEK, REG_OPEN_WEEKS_AHEAD: AHEAD, AUTO_APPROVE: false },
+      config: { MIN_PER_WEEK, REG_OPEN_WEEKS_AHEAD: AHEAD, AUTO_APPROVE: false, AUTO_LOCK_SEND: true },
       memberCount: db.members.length,
       birthdays: ['TUE', 'SUN'],
       holidays: [{ day: 'TUE', name: 'Demo holiday' }, { day: 'FRI', name: 'Tết Nguyên Đán (Mùng 1)' }],
@@ -190,7 +190,7 @@ window.MockApi = (function () {
       const w = mondayOf(p.weekStart);
       if (w > addDays(mondayOf(vnNow().slice(0, 10)), 7 * AHEAD)) throw new Error('Registration for this week is not open yet');
       const slot = slotAt(db, w, p.slotId);
-      if (!slot || slot.type === 'all') throw new Error('You cannot sign up for this session');
+      if (!slot) throw new Error('You cannot sign up for this session');
       assertOpen(w, slot);
       const regs = active(db, w, slot.slotId);
       if (regs.some(r => r.email === u.email)) throw new Error('You have already signed up for this session');
@@ -219,7 +219,7 @@ window.MockApi = (function () {
     reject(db, p, u) { return setStatus(db, p, u, 'rejected'); },
     addToSession(db, p, u) {
       const w = mondayOf(p.weekStart), slot = slotAt(db, w, p.slotId);
-      if (!slot || slot.type === 'all') throw new Error('Session not found');
+      if (!slot) throw new Error('Session not found');
       if (slotDate(w, slot.day) + 'T' + slot.start <= vnNow()) throw new Error('This session has already started or ended');
       const m = db.members.find(x => x.email === p.email);
       if (!m) throw new Error('Member not found');
@@ -306,8 +306,8 @@ window.MockApi = (function () {
         db.meetings.filter(m => m.weekStart === w && m.slotId === s.slotId).forEach(m => { before = m.status === 'reset' ? false : m.status === 'failed' ? before : true; });
         if (before && !p.force) return;
         const regs = active(db, w, s.slotId);
-        if (s.type !== 'all' && !regs.length) return;
-        const emails = s.type === 'all' ? db.members.filter(m => m.role !== 'tutor').map(m => m.email) : regs.map(r => r.email);
+        if (!regs.length) return;
+        const emails = regs.map(r => r.email);
         db.meetings.push({ weekStart: w, slotId: s.slotId, start: s.start, end: s.end, attendees: emails.join(';'), sentAt: vnNow().replace('T', ' ').slice(0, 16), sentBy: u.name, status: before ? 'resent' : 'sent', note: '' }); n++;
       });
       return { week: weekData(db, w, u), warnings: [], message: 'Demo: would send ' + n + ' meeting invite(s) to Teams' };

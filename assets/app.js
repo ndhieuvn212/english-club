@@ -176,10 +176,14 @@
   function weekOpen() {
     const cur = mondayOf(nowStr().slice(0, 10));
     const max = addDays(cur, 7 * (S.data.config.REG_OPEN_WEEKS_AHEAD || 1));
-    return S.data.weekStart > cur && S.data.weekStart <= max;
+    return (S.data.weekStart > cur || !weekLocked()) && S.data.weekStart <= max;
   }
-  // Status as members see it: once the week has started, every sign-up is locked
-  const effSt = r => (r.status === 'pending' && weekStarted() ? 'approved' : r.status);
+  // Config AUTO_LOCK_SEND = no: the week does not lock by itself – the admin locks sign-ups by hand
+  function weekLocked() {
+    return weekStarted() && S.data.config.AUTO_LOCK_SEND !== false;
+  }
+  // Status as members see it: once the week is locked, every sign-up is locked
+  const effSt = r => (r.status === 'pending' && weekLocked() ? 'approved' : r.status);
 
   function level(count, cap) {
     if (count >= cap) return 'full';
@@ -238,7 +242,7 @@
   }
 
   function tabsView() {
-    const pending = !isAdmin() || weekStarted() ? 0 : S.data.registrations.filter(r => r.status === 'pending').length;
+    const pending = !isAdmin() || weekLocked() ? 0 : S.data.registrations.filter(r => r.status === 'pending').length;
     return `
     <nav class="tabs">
       <button class="${S.tab === 'calendar' ? 'on' : ''}" data-act="tab" data-tab="calendar">Calendar</button>
@@ -298,7 +302,7 @@
     const drafts = all.filter(f => f.status !== 'published');
     const slotNow = slotById(S.fbSlot) || {};
     const rep = (d.reports || []).find(r => r.slotId === S.fbSlot) || { summary: '', support: [] };
-    const signed = slotNow.type === 'all' ? d.members.length : activeRegs(S.fbSlot).length;
+    const signed = activeRegs(S.fbSlot).length;
     const attRows = (d.attendance || []).filter(a => a.slotId === S.fbSlot);
     const joined = attRows.filter(a => a.present).length;
     const offSet = new Set((d.members || []).filter(m => m.reports === false).map(m => m.email));
@@ -416,7 +420,7 @@
       <div class="my-head">
         <div>
           <h3>My week</h3>
-          <p class="muted small">Pick at least <b>${min}</b> sessions each week.${S.data.slots.some(s => s.type === 'all') ? ' Everyone is automatically invited to the All Members session.' : ''}</p>
+          <p class="muted small">Pick at least <b>${min}</b> sessions each week.${S.data.slots.some(s => s.type === 'all') ? ' Sign up for the All Members session too if you want to join – only people who sign up get the Teams invite.' : ''}</p>
         </div>
         <div class="score"><b>${picks.length}</b>/${min}<small>${ok ? 'Done' : 'Not yet'}</small></div>
       </div>
@@ -512,16 +516,10 @@
 
   function agendaSlot(s) {
     const past = isPast(s);
-    if (s.type === 'all') {
-      return `<button class="ag-slot all ${past ? 'past' : ''}" data-act="open" data-slot="${s.slotId}">
-        <span class="ag-time">${s.start}<small>${s.end}</small></span>
-        <span class="ag-main"><b>${esc(s.label)}</b><small>Everyone · ${S.data.memberCount}</small></span>
-        <span class="ag-go">›</span></button>`;
-    }
     const n = activeRegs(s.slotId).length, cap = s.capacity;
     const mine = myReg(s.slotId);
     const dots = cap <= 8 ? Array.from({ length: cap }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('') : '';
-    return `<button class="ag-slot ${level(n, cap)} ${mine ? 'mine' : ''} ${past ? 'past' : ''}" data-act="open" data-slot="${s.slotId}">
+    return `<button class="ag-slot ${level(n, cap)} ${s.type === 'all' ? 'all' : ''} ${mine ? 'mine' : ''} ${past ? 'past' : ''}" data-act="open" data-slot="${s.slotId}">
       <span class="ag-time">${s.start}<small>${s.end}</small></span>
       <span class="ag-main"><b>${esc(s.label)}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : '✓'}</span>` : ''}</b>
         <small><span class="dots">${dots}</span>${n}/${cap}${n >= cap ? ' · Full' : ''}</small></span>
@@ -598,16 +596,11 @@
     const style = `top:${top + 2}px;height:${h - 4}px`;
     const drag = isAdmin() && !past ? 'drag' : '';
     const rz = drag ? '<span class="rz" aria-hidden="true"></span>' : '';
-    if (s.type === 'all') {
-      return `<button class="slot all ${past ? 'past' : ''} ${drag}" style="${style}" data-act="open" data-slot="${s.slotId}">
-        <span class="s-title">${esc(s.label)}${movedBadge(s)}${joinUrl(s.slotId) ? ' <span title="Teams meeting ready">🎥</span>' : ''}</span><span class="s-time">${s.start}–${s.end}</span>
-        <span class="s-count">Everyone · ${S.data.memberCount}</span>${rz}</button>`;
-    }
     const n = activeRegs(s.slotId).length, cap = s.capacity;
     const lv = level(n, cap);
     const mine = myReg(s.slotId);
     const dots = cap <= 8 ? Array.from({ length: cap }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('') : '';
-    return `<button class="slot ${lv} ${mine ? 'mine' : ''} ${past ? 'past' : ''} ${drag}" style="${style}" data-act="open" data-slot="${s.slotId}"
+    return `<button class="slot ${lv} ${s.type === 'all' ? 'all' : ''} ${mine ? 'mine' : ''} ${past ? 'past' : ''} ${drag}" style="${style}" data-act="open" data-slot="${s.slotId}"
         title="${esc(s.label)} · ${n}/${cap} registered">
       <span class="s-title">${esc(s.label)}${movedBadge(s)}${joinUrl(s.slotId) ? ' <span title="Teams meeting ready">🎥</span>' : ''}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : '✓'}</span>` : ''}</span>
       <span class="s-time">${s.start}–${s.end}</span>
@@ -630,12 +623,6 @@
         </div>
         <button class="btn icon" data-act="close" aria-label="Close">×</button>
       </header>`;
-    if (s.type === 'all') {
-      return wrapModal(`${head}
-        <p>A shared session for all ${S.data.memberCount} members – no sign-up needed, everyone joins.</p>
-        ${joinBox(s)}${myFbBox(s)}${meetingTools(s, past)}
-        ${timeEditor(s, past)}`);
-    }
     const regs = S.data.registrations.filter(r => r.slotId === s.slotId);
     const active = regs.filter(r => r.status === 'pending' || r.status === 'approved');
     const n = active.length, cap = s.capacity, lv = level(n, cap);
@@ -665,10 +652,10 @@
             <button class="btn primary" data-act="save-topic" data-id="${mine.id}">Save topic</button>
             <button class="btn danger ghost" data-act="cancel-reg" data-id="${mine.id}">Cancel sign-up</button>
           </div>` : ''}
-          ${locked ? (weekStarted() ? '<p class="muted small">🔒 This week has started, so the schedule is locked – the topic and sign-up can no longer be changed.</p>' : '<p class="muted small">🔒 The admin has approved and locked this sign-up, so it can no longer be changed. Ask an admin if you really need to change it.</p>') : (mine.status === 'pending' && !past ? '<p class="muted small">You&rsquo;re signed up – no approval needed. You can change the topic or cancel until the admin locks the schedule.</p>' : '')}
+          ${locked ? (weekLocked() ? '<p class="muted small">🔒 This week has started, so the schedule is locked – the topic and sign-up can no longer be changed.</p>' : '<p class="muted small">🔒 The admin has approved and locked this sign-up, so it can no longer be changed. Ask an admin if you really need to change it.</p>') : (mine.status === 'pending' && !past ? '<p class="muted small">You&rsquo;re signed up – no approval needed. You can change the topic or cancel until the admin locks the schedule.</p>' : '')}
         </div>`;
     } else if (!canEdit) {
-      me = `<div class="me-box"><p class="muted">${past ? 'This session has already taken place.' : weekStarted() ? '🔒 This week has started – the schedule is locked.' : 'Registration for this week is not open yet.'}</p></div>`;
+      me = `<div class="me-box"><p class="muted">${past ? 'This session has already taken place.' : weekLocked() ? '🔒 This week has started – the schedule is locked.' : 'Registration for this week is not open yet.'}</p></div>`;
     } else if (n >= cap) {
       me = `<div class="me-box"><p class="muted">This session is full (${cap} people). Please pick another green slot.</p></div>`;
     } else {
@@ -687,7 +674,7 @@
       <h4>Members & topics</h4>
       <ul class="people">${people}</ul>
       ${addMemberBox(s, past, active)}
-      ${isAdmin() && !weekStarted() && regs.some(r => r.status === 'pending') ? `<div class="admin-row"><button class="btn ok" data-act="approve-slot" data-slot="${s.slotId}">Approve &amp; lock all</button></div>` : ''}
+      ${isAdmin() && !weekLocked() && regs.some(r => r.status === 'pending') ? `<div class="admin-row"><button class="btn ok" data-act="approve-slot" data-slot="${s.slotId}">Approve &amp; lock all</button></div>` : ''}
       ${joinBox(s)}${myFbBox(s)}${meetingTools(s, past)}
       ${me}
       ${timeEditor(s, past)}`);
@@ -734,11 +721,11 @@
       const past = isPast(s), emails = attendees(s), sent = sentBy[s.slotId];
       const jl = joinUrl(s.slotId);
       const status = (jl ? `<a class="btn xs primary" href="${esc(jl)}" target="_blank" rel="noopener">🎥 Join</a> ` : '') + (sent ? `<span class="chip approved" title="Sent ${esc(sent.sentAt)} by ${esc(sent.sentBy)} to: ${esc(inviteeNames(sent.attendees).join(', '))}">✓ Invite sent ${esc(String(sent.sentAt).slice(8, 10) + '/' + String(sent.sentAt).slice(5, 7) + ' ' + String(sent.sentAt).slice(11, 16))}</span>${sent.start && sent.start !== s.start ? ' <span class="chip warn">time changed</span>' : ''}` : '');
-      const who = s.type === 'all' ? `All members (${emails.length})` : activeRegs(s.slotId).map(r => esc(r.name)).join(', ');
+      const who = activeRegs(s.slotId).map(r => esc(r.name)).join(', ');
       return `
         <tr class="${past ? 'muted' : ''}">
           <td><b>${esc(s.label)}</b><br><small class="muted">${DAY_LONG[s.day]} ${dm(slotDate(s))} · ${s.start}–${s.end}</small></td>
-          <td class="num">${s.type === 'all' ? '–' : `${activeRegs(s.slotId).length}/${s.capacity}`}</td>
+          <td class="num">${activeRegs(s.slotId).length}/${s.capacity}</td>
           <td>${who || '<span class="muted">Nobody yet</span>'}</td>
           <td class="nowrap">${status} ${past ? '<span class="muted small">Already took place</span>' : emails.length ? `
             <button class="btn xs ok" data-act="send-meetings" data-slot="${s.slotId}">🤖 ${sent ? 'Send again' : 'Send invite'}</button>
@@ -779,14 +766,14 @@
   /* Tutor/admin: invite the people who signed up to a Teams meeting */
   function attendees(s) {
     const invite = email => (S.data.members.find(m => m.email === email) || {}).invite || email;
-    const list = s.type === 'all' ? S.data.members.map(m => m.invite || m.email) : activeRegs(s.slotId).map(r => invite(r.email));
+    const list = activeRegs(s.slotId).map(r => invite(r.email));
     return [...new Set(list.filter(Boolean))];
   }
 
   function teamsLink(s, emails) {
     const date = slotDate(s);
     const at = hm => hm === '24:00' ? `${addDays(date, 1)}T00:00:00+07:00` : `${date}T${hm}:00+07:00`;
-    const topics = s.type === 'all' ? [] : activeRegs(s.slotId).map(r => `- ${r.name}${r.topic ? ': ' + r.topic : ''}`);
+    const topics = activeRegs(s.slotId).map(r => `- ${r.name}${r.topic ? ': ' + r.topic : ''}`);
     const q = {
       subject: `${CFG.CLUB_NAME || 'English Club'} – ${s.label}`,
       startTime: at(s.start),
@@ -860,7 +847,7 @@
       </details>
       <details class="me-box time-edit">
         <summary><b>🗑 Remove this session</b> <span class="muted small">(tutor / admin)</span></summary>
-        <p class="small">${s.type === 'all' ? 'The All Members session will not take place.' : (() => { const n = activeRegs(s.slotId).length; return n ? `<b>${n}</b> sign-up(s) this week will be cancelled.` : 'Nobody has signed up this week.'; })()} You can restore it later from the Admin tab.</p>
+        <p class="small">${(() => { const n = activeRegs(s.slotId).length; return n ? `<b>${n}</b> sign-up(s) this week will be cancelled.` : 'Nobody has signed up this week.'; })()} You can restore it later from the Admin tab.</p>
         <div class="row">
           <button class="btn danger sm" data-act="slot-remove" data-slot="${s.slotId}" data-scope="week">Only this week</button>
           <button class="btn danger ghost sm" data-act="slot-remove" data-slot="${s.slotId}" data-scope="from">This &amp; following weeks</button>
@@ -874,7 +861,7 @@
     const m = S.move, s = slotById(m.slotId);
     if (!s) return '';
     const fmt = (day, a, b) => `${DAY_LONG[day]} ${dm(addDays(S.data.weekStart, DAYS.indexOf(day)))} · ${a}–${b}`;
-    const people = s.type === 'all' ? [] : activeRegs(s.slotId).map(r => r.name);
+    const people = activeRegs(s.slotId).map(r => r.name);
     return wrapModal(`
       <header>
         <div><h2>Move ${esc(s.label)}?</h2><p class="muted">Week ${dm(S.data.weekStart)} – ${dm(addDays(S.data.weekStart, 6))}</p></div>
@@ -885,7 +872,7 @@
         <span class="arrow">→</span>
         <div class="to"><small>To</small><b>${fmt(m.day, m.start, m.end)}</b></div>
       </div>
-      ${s.type === 'all' ? '' : `<p class="small">${people.length ? `<b>${people.length}</b> signed up (${people.map(esc).join(', ')}) – they keep their spot.` : 'Nobody has signed up yet.'}</p>`}
+      ${`<p class="small">${people.length ? `<b>${people.length}</b> signed up (${people.map(esc).join(', ')}) – they keep their spot.` : 'Nobody has signed up yet.'}</p>`}
       <div class="row move-btns">
         <button class="btn primary" data-act="move-confirm" data-scope="week">Only this week</button>
         <button class="btn" data-act="move-confirm" data-scope="from">This &amp; following weeks</button>
@@ -901,7 +888,7 @@
     const d = S.data;
     const min = d.config.MIN_PER_WEEK;
     const smallIds = smallSlotIds();
-    const pending = d.registrations.filter(r => r.status === 'pending' && !weekStarted())
+    const pending = d.registrations.filter(r => r.status === 'pending' && !weekLocked())
       .map(r => ({ r, s: slotById(r.slotId) })).filter(x => x.s)
       .sort((a, b) => (DAYS.indexOf(a.s.day) - DAYS.indexOf(b.s.day)) || (toMin(a.s.start) - toMin(b.s.start)));
     const counts = {};
@@ -917,7 +904,7 @@
         <td>${activeRegs(s.slotId).length}/${s.capacity}</td>
         <td class="nowrap"><button class="btn xs ok" data-act="approve" data-id="${r.id}">Approve &amp; lock</button>
           <button class="btn xs danger" data-act="reject" data-id="${r.id}">Reject</button></td>
-      </tr>`).join('') : `<tr><td colspan="6" class="muted center">${weekStarted() ? '🔒 This week has started – all sign-ups are locked automatically.' : 'Everything is locked 🎉'}</td></tr>`;
+      </tr>`).join('') : `<tr><td colspan="6" class="muted center">${weekLocked() ? '🔒 This week has started – all sign-ups are locked automatically.' : 'Everything is locked 🎉'}</td></tr>`;
 
     const removed = (d.removedSlots || []).slice().sort((a, b) => (DAYS.indexOf(a.day) - DAYS.indexOf(b.day)) || (toMin(a.start) - toMin(b.start)));
     const removedSec = `

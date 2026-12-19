@@ -51,7 +51,9 @@ const DEFAULT_CONFIG = [
   ['CLAUDE_TASK_URL', '', 'Fire URL của tác vụ cloud "English Club report" (claude.ai/code/routines → Edit → Trigger → API). Cần cho AUTO_REPORTS và nút Process'],
   ['CLAUDE_TASK_TOKEN', '', 'Token của trigger API đó (chỉ hiện 1 lần khi tạo)'],
   ['AUTO_REPORT_OWNER', '', 'Email Teams của người nhận tin báo khi report tự động đã gửi hoặc bị lỗi. Để trống = không báo'],
-  ['AUTO_SEND_MEETINGS', 'false', 'true = 00:05 thứ Hai tự gửi lời mời họp Teams cho cả tuần (cần chạy setupMeetingTrigger 1 lần)'],
+  ['SEND_BEFORE', 'no', 'yes = buổi nào chưa gửi lời mời Teams thì tự gửi trước giờ học SEND_BEFORE_HOURS tiếng, chỉ cho người đã đăng ký (không ai đăng ký thì thôi), và khoá các sign-up của buổi đó. Kiểm tra mỗi 15 phút'],
+  ['SEND_BEFORE_HOURS', '1', 'Gửi lời mời trước giờ học bao nhiêu tiếng khi SEND_BEFORE = yes (vd. 1, 2, 0.5)'],
+  ['AUTO_LOCK_SEND', 'yes', 'yes = 00:00 thứ Hai tự khoá lịch tuần đó, 00:05 tự gửi lời mời Teams cho người đã đăng ký (buổi không ai đăng ký thì không gửi). no = không tự khoá, không tự gửi: admin khoá (Approve & lock) và gửi (🤖 Send) bằng tay'],
 ];
 
 const DEFAULT_SLOTS = [
@@ -113,8 +115,41 @@ function setupMeetingTrigger() {
   Logger.log('Đã tạo trigger. Đặt AUTO_SEND_MEETINGS = true trong sheet Config để bật.');
 }
 
+/**
+ * Mỗi 15 phút: khi Config.SEND_BEFORE = yes, buổi nào bắt đầu trong SEND_BEFORE_HOURS tiếng tới mà chưa gửi lời mời
+ * thì khoá các sign-up của buổi đó rồi gửi lời mời cho người đã đăng ký. Buổi đã gửi / không ai đăng ký thì bỏ qua.
+ */
+function sendBeforeJob() {
+  const cfg = cfg_();
+  if (!yes_(cfg.SEND_BEFORE)) return;
+  const hours = Number(String(cfg.SEND_BEFORE_HOURS || '1').replace(',', '.'));
+  if (!(hours > 0)) return;
+  const now = nowVN_();
+  const until = Utilities.formatDate(new Date(Date.now() + hours * 3600000), TZ, "yyyy-MM-dd'T'HH:mm");
+  const sys = { name: 'Auto (before session)', email: 'system', role: 'admin' };
+  const cur = mondayOf_(todayVN_());
+  [cur, addDays_(cur, 7)].forEach(week => {
+    if (week > until.slice(0, 10)) return;
+    const d = weekData_(week, sys);
+    const sent = sentMap_(week, {});
+    const due = d.slots.filter(s => {
+      const at = slotDate_(week, s.day) + 'T' + hhmm_(s.start);
+      return at > now && at <= until && !sent[s.slotId] && activeRegs_(week, s.slotId).length;
+    }).map(s => s.slotId);
+    if (!due.length) return;
+    withLock_(() => rows_('Registrations')
+      .filter(r => r.weekStart === week && due.indexOf(String(r.slotId)) >= 0 && r.status === 'pending')
+      .forEach(r => update_('Registrations', r, { status: 'approved', approvedBy: 'auto', approvedAt: stamp_(), updatedAt: stamp_() })));
+    try { Logger.log(sendMeetings_(week, due, false, sys).message); } catch (e) { console.warn('sendBeforeJob: ' + e); }
+  });
+}
+
+function yes_(v) {
+  return ['yes', 'y', 'true', '1', 'on', 'có', 'co'].indexOf(lc_(v)) >= 0;
+}
+
 function sendMeetingsJob() {
-  if (!bool_(cfg_().AUTO_SEND_MEETINGS)) return;
+  if (!autoLockSend_()) return;
   const res = sendMeetings_(mondayOf_(todayVN_()), null, false, { name: 'Auto (Monday)', email: 'system', role: 'admin' });
   Logger.log(res.message);
 }
@@ -174,6 +209,9 @@ function autoConfigKeys_() {
     withLock_(() => {
       if (props.getProperty('CONFIG_KEYS') === sig) return;
       ensureConfigKeys_();
+      const jobs = ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());
+      if (jobs.indexOf('sendMeetingsJob') < 0) setupMeetingTrigger();
+      if (jobs.indexOf('sendBeforeJob') < 0) ScriptApp.newTrigger('sendBeforeJob').timeBased().everyMinutes(15).create();
       props.setProperty('CONFIG_KEYS', sig);
     });
   } catch (err) {
@@ -243,7 +281,6 @@ const ACTIONS = {
       const week = validWeek_(p.weekStart);
       const slot = slotAt_(week, p.slotId);
       if (!slot || !isActive_(slot) || slot.off) throw new Error('Session not found');
-      if (slot.type === 'all') throw new Error('Everyone is invited to the All Members session automatically, no sign-up needed');
       assertOpen_(week, slot);
       const regs = activeRegs_(week, slot.slotId);
       if (regs.some(r => lc_(r.email) === lc_(user.email))) throw new Error('You have already signed up for this session');
@@ -317,7 +354,6 @@ const ACTIONS = {
       const week = validWeek_(p.weekStart, true);
       const slot = slotAt_(week, p.slotId);
       if (!slot || !isActive_(slot) || slot.off) throw new Error('Session not found');
-      if (slot.type === 'all') throw new Error('Everyone is already invited to the All Members session');
       if (slotDate_(week, String(slot.day).toUpperCase()) + 'T' + hhmm_(slot.start) <= nowVN_()) throw new Error('This session has already started or ended');
       const m = member_(p.email);
       if (!m || !isActive_(m)) throw new Error('Member not found');
@@ -346,9 +382,9 @@ const ACTIONS = {
       setupMeetingTrigger();
       const sh = sheet_('Config');
       const vals = sh.getDataRange().getValues();
-      const i = vals.findIndex(r => String(r[0]) === 'AUTO_SEND_MEETINGS');
-      if (i < 0) throw new Error('AUTO_SEND_MEETINGS not found in Config');
-      sh.getRange(i + 1, 2).setValue(p.off ? 'false' : 'true');
+      const i = vals.findIndex(r => String(r[0]) === 'AUTO_LOCK_SEND');
+      if (i < 0) throw new Error('AUTO_LOCK_SEND not found in Config');
+      sh.getRange(i + 1, 2).setValue(p.off ? 'no' : 'yes');
       const n = ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'sendMeetingsJob').length;
       return { message: 'Auto-send ' + (p.off ? 'off' : 'on') + ' · Monday 00:05 trigger(s): ' + n };
     }
@@ -480,8 +516,7 @@ const ACTIONS = {
       if (!r.found) throw new Error('No result from Teams yet – click "Get from Teams" first');
       if (!r.calls) throw new Error('Teams has no finished call for this meeting yet');
       const d = weekData_(week, Object.assign({}, user, { role: 'admin' }));
-      const expected = slot.type === 'all' ? d.members.map(m => m.email)
-        : d.registrations.filter(x => x.slotId === String(slot.slotId) && (x.status === 'approved' || x.status === 'pending')).map(x => x.email);
+      const expected = d.registrations.filter(x => x.slotId === String(slot.slotId) && (x.status === 'approved' || x.status === 'pending')).map(x => x.email);
       const present = r.present.map(x => x.email);
       let yes = 0, no = 0;
       present.forEach(e => { if (upsertAttendance_(week, slot, e, null, 'teams', true)) yes++; });
@@ -544,7 +579,7 @@ const ACTIONS = {
         ['Applies to', scope === 'from' ? 'This week and all following weeks' : scope === 'reset' ? 'This week (back to the usual time)' : 'This week only'],
         ['Changed by', user.name],
       ];
-      if (base.type !== 'all') note.push(['Signed up', people.length ? people.join(', ') : '–']);
+      note.push(['Signed up', people.length ? people.join(', ') : '–']);
       return { week: weekData_(week, user), warnings: [], message: 'Moved ' + base.label + ' to ' + next.day + ' ' + next.start + '–' + next.end };
     });
     if (note) notifyTeams_('move', '🕒 Session time changed', note);
@@ -592,7 +627,7 @@ const ACTIONS = {
           ['Applies to', scope === 'from' ? 'This week and all following weeks' : 'This week only'],
           ['Changed by', user.name],
         ];
-        if (base.type !== 'all') note.push(['Cancelled sign-ups', cancelled.length ? cancelled.join(', ') : '–']);
+        note.push(['Cancelled sign-ups', cancelled.length ? cancelled.join(', ') : '–']);
       }
       return { week: weekData_(week, user), warnings: [], message };
     });
@@ -892,7 +927,7 @@ function meetingBody_(week, s, d, cfg) {
   };
   const date = slotDate_(week, s.day);
   const regs = d.registrations.filter(r => r.slotId === s.slotId && (r.status === 'pending' || r.status === 'approved'));
-  const emails = s.type === 'all' ? d.members.map(m => m.invite || m.email) : regs.map(r => invite(r.email));
+  const emails = regs.map(r => invite(r.email)); // chỉ người đã đăng ký – kể cả buổi All Members
   const attendees = emails.filter((e, i) => e && emails.indexOf(e) === i);
   if (!attendees.length) return null;
   const topics = regs.map(r => '<li>' + esc_(r.name) + (r.topic ? ': ' + esc_(r.topic) : '') + '</li>').join('');
@@ -900,7 +935,7 @@ function meetingBody_(week, s, d, cfg) {
     weekStart: week, slotId: s.slotId,
     subject: name + ' – ' + s.label + ' (' + DAYS_LONG_[s.day] + ' ' + date.slice(8, 10) + '/' + date.slice(5, 7) + ')',
     start: stamp(date, s.start), end: stamp(date, s.end), attendees: attendees.join(';'),
-    content: '<p><b>' + esc_(name + ' – ' + s.label) + '</b><br>' + DAYS_LONG_[s.day] + ' ' + date + ' · ' + s.start + '–' + s.end + ' (GMT+7)</p>' + (topics ? '<p>Topics:</p><ul>' + topics + '</ul>' : '<p>All members are invited.</p>'),
+    content: '<p><b>' + esc_(name + ' – ' + s.label) + '</b><br>' + DAYS_LONG_[s.day] + ' ' + date + ' · ' + s.start + '–' + s.end + ' (GMT+7)</p>' + (topics ? '<p>Topics:</p><ul>' + topics + '</ul>' : ''),
   };
 }
 
@@ -1265,6 +1300,7 @@ function weekDataNow_(weekStart, user) {
       MIN_PER_WEEK: Number(cfg.MIN_PER_WEEK || 2),
       REG_OPEN_WEEKS_AHEAD: Number(cfg.REG_OPEN_WEEKS_AHEAD || 1),
       AUTO_APPROVE: bool_(cfg.AUTO_APPROVE),
+      AUTO_LOCK_SEND: autoLockSend_(cfg),
     },
     memberCount: members.length,
     birthdays: birthdays_(week),
@@ -1622,17 +1658,27 @@ function validWeek_(weekStart, allowAny) {
   return week;
 }
 
+/** Config.AUTO_LOCK_SEND: yes (mặc định) = tự khoá tuần lúc 00:00 thứ Hai và tự gửi lời mời; no = admin làm bằng tay. */
+function autoLockSend_(cfg) {
+  return ['no', 'n', 'false', '0', 'off', 'không', 'khong'].indexOf(lc_((cfg || cfg_()).AUTO_LOCK_SEND)) < 0;
+}
+
+/** Tuần đã khoá với thành viên: tuần đã bắt đầu và AUTO_LOCK_SEND = yes. Khi = no, sign-up nào admin đã Approve & lock thì vẫn khoá riêng. */
+function weekLocked_(week) {
+  return week <= mondayOf_(todayVN_()) && autoLockSend_();
+}
+
 function assertOpen_(week, slot) {
   if (!slot) throw new Error('Session not found');
   if (slotDate_(week, String(slot.day).toUpperCase()) + 'T' + hhmm_(slot.start) <= nowVN_()) throw new Error('This session has already started or ended');
-  if (week <= mondayOf_(todayVN_())) throw new Error('This week has started – the schedule is locked');
+  if (weekLocked_(week)) throw new Error('This week has started – the schedule is locked');
 }
 
 function assertOwner_(r, user) {
   if (!r) throw new Error('Sign-up not found');
   if (lc_(r.email) !== lc_(user.email) && user.role !== 'admin') throw new Error('Not allowed');
   if (r.status === 'approved' && user.role !== 'admin') throw new Error('This sign-up is approved and locked – ask an admin to change it');
-  if (user.role !== 'admin' && r.weekStart <= mondayOf_(todayVN_())) throw new Error('This week has started – the schedule is locked');
+  if (user.role !== 'admin' && weekLocked_(r.weekStart)) throw new Error('This week has started – the schedule is locked');
 }
 
 function cleanTopic_(t) {
