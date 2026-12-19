@@ -265,8 +265,9 @@ const ACTIONS = {
         ['Status', auto ? 'Locked (auto)' : 'Signed up (not locked yet)'],
         ['Seats', taken + '/' + cap + (taken >= cap ? ' – FULL' : '')],
       ]];
-      return { week: weekData_(week, user), warnings: [], message: auto ? 'Signed up and locked' : 'Signed up ✓' };
+      return { week: weekData_(week, user), warnings: [], message: auto ? 'Signed up and locked' : 'Signed up ✓', _w: week, _s: String(slot.slotId) };
     });
+    resync_(res, user);
     if (note) notifyTeams_('register', '📝 New sign-up', note[0]);
     return res;
   },
@@ -293,8 +294,9 @@ const ACTIONS = {
       if (lc_(r.email) !== lc_(user.email)) facts.push(['Cancelled by', user.name]);
       if (slot) facts.push(['Seats left', String(Math.max(0, slotCap_(slot) - activeRegs_(r.weekStart, slot.slotId).length))]);
       note = facts;
-      return { week: weekData_(p.weekStart || r.weekStart, user), warnings: [], message: 'Sign-up cancelled' };
+      return { week: weekData_(p.weekStart || r.weekStart, user), warnings: [], message: 'Sign-up cancelled', _w: r.weekStart, _s: String(r.slotId) };
     });
+    resync_(res, user);
     if (note) notifyTeams_('cancel', '❌ Sign-up cancelled', note);
     return res;
   },
@@ -907,6 +909,22 @@ function meetingBody_(week, s, d, cfg) {
  * "English Club – Update meeting" để cập nhật cuộc họp Teams đã có (cùng link; người mới nhận lời mời).
  * Không ném lỗi: trả về 1 câu để ghép vào thông báo. Buổi chưa gửi lời mời / đã qua thì bỏ qua.
  */
+/**
+ * Sau khi thành viên tự đăng ký / huỷ: nếu lời mời Teams của buổi đó đã gửi thì cập nhật danh sách người dự
+ * (người mới nhận lời mời, người huỷ bị gỡ). Buổi chưa gửi lời mời thì bỏ qua – lúc gửi sẽ lấy đúng người đã đăng ký.
+ */
+function resync_(res, user) {
+  const week = res._w, slotId = res._s;
+  delete res._w; delete res._s;
+  if (!week || !slotId) return;
+  let sync = '';
+  try { sync = syncMeeting_(week, slotId, user); } catch (e) { sync = ''; console.warn('resync_: ' + e); }
+  if (sync === 'Teams invite updated') {
+    res.message += ' · Teams invite updated';
+    res.week = weekData_(week, user);
+  } else if (sync && user.role === 'admin') res.message += ' · ' + sync;
+}
+
 function syncMeeting_(week, slotId, user) {
   const sent = sentMap_(week, {});
   if (!sent[slotId]) return '';
