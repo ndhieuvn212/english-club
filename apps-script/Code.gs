@@ -53,6 +53,7 @@ const DEFAULT_CONFIG = [
   ['AUTO_REPORT_OWNER', '', 'Email Teams của người nhận tin báo khi report tự động đã gửi hoặc bị lỗi. Để trống = không báo'],
   ['SEND_BEFORE', 'no', 'yes = buổi nào chưa gửi lời mời Teams thì tự gửi trước giờ học SEND_BEFORE_HOURS tiếng, chỉ cho người đã đăng ký (không ai đăng ký thì thôi), và khoá các sign-up của buổi đó. Kiểm tra mỗi 15 phút'],
   ['SEND_BEFORE_HOURS', '1', 'Gửi lời mời trước giờ học bao nhiêu tiếng khi SEND_BEFORE = yes (vd. 1, 2, 0.5)'],
+  ['SYNC_ON_SIGNUP', 'no', 'yes = khi thành viên tự đăng ký / huỷ một buổi đã gửi lời mời Teams thì cập nhật lời mời ngay (flow Update meeting). no = không cập nhật. Tutor thêm người vào buổi thì luôn cập nhật'],
   ['AUTO_LOCK_SEND', 'yes', 'yes = 00:00 thứ Hai tự khoá lịch tuần đó, 00:05 tự gửi lời mời Teams cho người đã đăng ký (buổi không ai đăng ký thì không gửi). no = không tự khoá, không tự gửi: admin khoá (Approve & lock) và gửi (🤖 Send) bằng tay'],
 ];
 
@@ -951,7 +952,7 @@ function meetingBody_(week, s, d, cfg) {
 function resync_(res, user) {
   const week = res._w, slotId = res._s;
   delete res._w; delete res._s;
-  if (!week || !slotId) return;
+  if (!week || !slotId || !yes_(cfg_().SYNC_ON_SIGNUP)) return;
   let sync = '';
   try { sync = syncMeeting_(week, slotId, user); } catch (e) { sync = ''; console.warn('resync_: ' + e); }
   if (sync === 'Teams invite updated') {
