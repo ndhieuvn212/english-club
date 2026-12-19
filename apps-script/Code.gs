@@ -34,7 +34,6 @@ const SHEETS = {
 const DEFAULT_CONFIG = [
   ['MIN_PER_WEEK', '2', 'Số buổi small group tối thiểu mỗi thành viên cần chọn mỗi tuần'],
   ['MAX_PER_SESSION', '4', 'Số người tối đa trong mỗi buổi small group thường (Session 1, 2, …). Để trống = dùng cột capacity của sheet Slots. Buổi có tên riêng (Weekly review, All Members) luôn dùng capacity của Slots'],
-  ['AUTO_APPROVE', 'false', 'true = đăng ký bị khoá (locked) ngay khi đăng ký'],
   ['ATTEND_MIN_MINUTES', '20', 'Số phút tối thiểu (từ file CSV điểm danh) để tính là có mặt'],
   ['REG_OPEN_WEEKS_AHEAD', '1', 'Được đăng ký trước tối đa bao nhiêu tuần'],
   ['TEAMS_WEBHOOK_URL', '', 'URL webhook của Teams Workflows ("Post to a channel when a webhook request is received"). Để trống = không gửi'],
@@ -288,7 +287,7 @@ const ACTIONS = {
       if (regs.some(r => lc_(r.email) === lc_(user.email))) throw new Error('You have already signed up for this session');
       const cap = slotCap_(slot);
       if (regs.length >= cap) throw new Error('This session is full');
-      const auto = bool_(cfg_().AUTO_APPROVE);
+      const auto = false; // đăng ký không bao giờ tự khoá; khoá tuần: AUTO_LOCK_SEND, khoá tay: Approve & lock
       append_('Registrations', {
         id: newId_(),
         weekStart: week, slotId: slot.slotId, email: lc_(user.email), name: user.name,
@@ -1302,7 +1301,6 @@ function weekDataNow_(weekStart, user) {
       MIN_PER_WEEK: Number(cfg.MIN_PER_WEEK || 2),
       TEAMS_CHANNEL_URL: /^https:\/\/teams\.(microsoft|cloud\.microsoft|live)\.com\//.test(String(cfg.TEAMS_CHANNEL_URL || '').trim()) ? String(cfg.TEAMS_CHANNEL_URL).trim() : '',
       REG_OPEN_WEEKS_AHEAD: Number(cfg.REG_OPEN_WEEKS_AHEAD || 1),
-      AUTO_APPROVE: bool_(cfg.AUTO_APPROVE),
       AUTO_LOCK_SEND: autoLockSend_(cfg),
     },
     memberCount: members.length,

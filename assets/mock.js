@@ -90,7 +90,7 @@ window.MockApi = (function () {
     const regs = db.registrations.filter(r => r.weekStart === week && r.status !== 'cancelled').map(r => Object.assign({}, r));
     return {
       weekStart: week, now: vnNow(), user,
-      config: { MIN_PER_WEEK, REG_OPEN_WEEKS_AHEAD: AHEAD, AUTO_APPROVE: false, AUTO_LOCK_SEND: true, TEAMS_CHANNEL_URL: 'https://teams.microsoft.com/l/channel/demo' },
+      config: { MIN_PER_WEEK, REG_OPEN_WEEKS_AHEAD: AHEAD, AUTO_LOCK_SEND: true, TEAMS_CHANNEL_URL: 'https://teams.microsoft.com/l/channel/demo' },
       memberCount: db.members.length,
       birthdays: ['TUE', 'SUN'],
       holidays: [{ day: 'TUE', name: 'Demo holiday' }, { day: 'FRI', name: 'Tết Nguyên Đán (Mùng 1)' }],
