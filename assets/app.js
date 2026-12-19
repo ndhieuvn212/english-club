@@ -484,11 +484,11 @@
         </div>
       </div>
       ${agendaView()}
-      <div class="stats">
+      ${isAdmin() ? `<div class="stats">
         <div><small>Small Group / week</small><b>${d.slots.filter(s => s.type === 'small').length} sessions</b></div>
         ${d.slots.some(s => s.type === 'all') ? `<div><small>All Members / week</small><b>${d.slots.filter(s => s.type === 'all').length} session</b></div>` : ''}
         <div><small>Sign-ups this week</small><b>${d.registrations.filter(r => r.status === 'pending' || r.status === 'approved').length}</b></div>
-      </div>
+      </div>` : ''}
     </section>
     ${rosterView()}`;
   }
@@ -542,10 +542,12 @@
       return checked.has(x.slotId) ? 'absent' : 'unchecked';
     };
     const by = {};
+    const adm = isAdmin();
     d.registrations
-      .filter(r => (r.status === 'pending' || r.status === 'approved') && small.has(r.slotId))
+      .filter(r => (r.status === 'pending' || r.status === 'approved') && small.has(r.slotId) && (adm || r.email === S.user.email))
       .forEach(r => { (by[r.email] = by[r.email] || { name: r.name, email: r.email, regs: [] }).regs.push(Object.assign({ st: state(r) }, r)); });
-    if (isAdmin()) (d.members || []).forEach(m => { by[m.email] = by[m.email] || { name: m.name, email: m.email, regs: [] }; });
+    if (!adm) by[S.user.email] = by[S.user.email] || { name: S.user.name, email: S.user.email, regs: [] };
+    if (adm) (d.members || []).forEach(m => { by[m.email] = by[m.email] || { name: m.name, email: m.email, regs: [] }; });
     const rows = Object.values(by).map(r => Object.assign(r, {
       n: r.regs.length,
       absent: r.regs.filter(x => x.st === 'absent').length,
@@ -564,17 +566,18 @@
         const s = slotById(x.slotId);
         return `<button class="chip ${stCls(x.st)} rs" data-act="open" data-slot="${s.slotId}" title="${LABEL[x.st]}">${x.st === 'absent' ? '✗ ' : x.st === 'attended' ? '✓ ' : x.st === 'approved' ? '🔒 ' : ''}${esc(s.label)} · ${s.day} ${s.start}</button>`;
       }).join('') || '<span class="muted small">No sessions yet</span>';
-      return `<li class="${r.email === S.user.email ? 'me' : ''} ${r.n ? '' : 'none'}">
-        <span class="rk ${r.rank && r.rank <= 3 ? 'medal' : ''}">${r.rank ? medal(r.rank) : '–'}</span>
-        <div class="rn"><b>${esc(r.name)}${r.email === S.user.email ? ' (you)' : ''}</b>
+      return `<li class="${adm && r.email === S.user.email ? 'me' : ''} ${r.n ? '' : 'none'} ${adm ? '' : 'solo'}">
+        ${adm ? `<span class="rk ${r.rank && r.rank <= 3 ? 'medal' : ''}">${r.rank ? medal(r.rank) : '–'}</span>` : ''}
+        <div class="rn"><b>${esc(r.name)}${adm && r.email === S.user.email ? ' (you)' : ''}</b>
           <span class="tags"><span class="cnt ${r.n >= min ? 'ok' : r.n ? 'warn' : 'zero'}">${r.n} session${r.n === 1 ? '' : 's'}</span>${r.absent ? `<span class="cnt bad">${r.absent} absent</span>` : ''}</span></div>
         <div class="rc">${chips}</div>
       </li>`;
     }).join('') : '<li class="muted">Nobody has signed up this week yet.</li>';
     return `
     <section class="card roster">
-      <div class="sec-head"><div><h3>🏆 Sign-up ranking this week</h3>
-        <p class="muted small">${signed} member${signed === 1 ? '' : 's'} signed up · ${total} sign-up${total === 1 ? '' : 's'}${absentTotal ? ` · <b class="bad-t">${absentTotal} absence${absentTotal === 1 ? '' : 's'}</b>` : ''} · target ${min} sessions/person. Most sessions on top.</p></div>
+      <div class="sec-head"><div>${adm ? `<h3>🏆 Sign-up ranking this week</h3>
+        <p class="muted small">${signed} member${signed === 1 ? '' : 's'} signed up · ${total} sign-up${total === 1 ? '' : 's'}${absentTotal ? ` · <b class="bad-t">${absentTotal} absence${absentTotal === 1 ? '' : 's'}</b>` : ''} · target ${min} sessions/person. Most sessions on top.</p>` : `<h3>📋 My sessions this week</h3>
+        <p class="muted small">Target ${min} sessions. Attendance shows here after each session.</p>`}</div>
         <div class="rs-legend small"><span class="chip attended">✓ Attended</span><span class="chip absent">✗ Absent</span><span class="chip pending">Signed up</span><span class="chip locked">🔒 Locked</span></div></div>
       <ul class="roster-list">${items}</ul>
     </section>`;

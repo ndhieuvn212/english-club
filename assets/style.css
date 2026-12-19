@@ -340,6 +340,9 @@ label.btn { margin: 0; color: var(--ink); font-size: 14px; }
   .roster-list .rn { flex: none; width: 100%; }
   .roster-list .rc { grid-column: 2; }
   .roster-list li.none .rc { display: none; }
+  .roster-list li.solo { grid-template-columns: 1fr; }
+  .roster-list li.solo .rc { grid-column: 1; }
+  .roster-list li.solo.none .rc { display: flex; }
   table.pend thead { display: none; }
   table.pend tr { display: grid; grid-template-columns: 26px 1fr auto; gap: 4px 10px; padding: 12px 0; border-top: 1px solid var(--line); }
   table.pend td { border: 0; padding: 0; }
