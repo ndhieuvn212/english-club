@@ -15,7 +15,7 @@ const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 const SHEETS = {
   Config: ['key', 'value', 'note'],
   Slots: ['slotId', 'label', 'day', 'start', 'end', 'type', 'capacity', 'active'],
-  Members: ['email', 'name', 'team', 'role', 'active', 'teams', 'dob'],
+  Members: ['email', 'name', 'team', 'role', 'active', 'teams', 'dob', 'reports'],
   Registrations: ['id', 'weekStart', 'slotId', 'email', 'name', 'topic', 'status', 'createdAt', 'updatedAt', 'approvedBy', 'approvedAt'],
   Attendance: ['weekStart', 'slotId', 'date', 'email', 'name', 'minutes', 'present', 'source', 'updatedAt'],
   SlotOverrides: ['weekStart', 'slotId', 'scope', 'day', 'start', 'end', 'updatedBy', 'updatedAt', 'off'],
@@ -629,7 +629,20 @@ const ACTIONS = {
     const weekly = SpreadsheetApp.getActive().getSheetByName('WeeklyProgress') ? rows_('WeeklyProgress')
       .filter(x => lc_(x.email) === email && lc_(x.status) === 'published').map(progressOut_)
       .sort((a, b) => String(b.weekStart).localeCompare(String(a.weekStart))) : [];
-    return { items, weekly };
+    const me = member_(email);
+    return { items, weekly, reports: me ? wantsReports_(me) : true };
+  },
+
+  // Thành viên tự bật/tắt nhận góp ý sau buổi học qua Teams (cột Members.reports: yes / no).
+  setMyReports(p, user) {
+    return withLock_(() => {
+      ensureHeaders_('Members');
+      const m = member_(user.email);
+      if (!m) throw new Error('Member not found');
+      const on = p.on === true || p.on === 'true';
+      update_('Members', m, { reports: on ? 'yes' : 'no' });
+      return { reports: on, message: on ? 'You will get your session feedback in Teams' : 'Session feedback will no longer be sent to you in Teams – you can still read it here' };
+    });
   },
 
   // items: [{ id?, weekStart, slotId, email | name, minutes, turns, summary, good, improve, tips }]
@@ -705,9 +718,14 @@ const ACTIONS = {
       const cfg = cfg_();
       const members = rows_('Members');
       let sent = 0;
-      const failed = [];
+      const failed = [], off = [];
       rows_('Feedback').filter(f => ids.indexOf(f.id) >= 0).forEach(f => {
         const m = members.find(x => lc_(x.email) === lc_(f.email));
+        if (m && !wantsReports_(m)) { // thành viên đã tắt nhận qua Teams: chỉ công bố trên site
+          if (lc_(f.status) !== 'published') update_('Feedback', f, { status: 'published', publishedAt: f.publishedAt || stamp_(), updatedAt: stamp_() });
+          off.push(f.name);
+          return;
+        }
         const fb = fbOut_(f, slotLabel_(f));
         const when = (fb.day ? fb.day + ' ' : '') + String(fb.date || f.weekStart).slice(8, 10) + '/' + String(fb.date || f.weekStart).slice(5, 7);
         const html = '<p>Hi ' + esc_(firstName_(f.name)) + ' 👋 here is your feedback from <b>' + esc_(fb.label) + '</b> (' + esc_(when) + ').</p>' +
@@ -721,7 +739,7 @@ const ACTIONS = {
         } catch (e) { failed.push(f.name + ' (' + e.message + ')'); }
       });
       if (!sent && failed.length) throw new Error('Nothing was sent: ' + failed.join('; '));
-      return { week: weekData_(p.weekStart, user), message: 'Sent in Teams: ' + sent + (failed.length ? ' – failed: ' + failed.join('; ') : '') };
+      return { week: weekData_(p.weekStart, user), off, message: 'Sent in Teams: ' + sent + (off.length ? ' – not sent (turned off, published on the site only): ' + off.join(', ') : '') + (failed.length ? ' – failed: ' + failed.join('; ') : '') };
     });
   },
 
@@ -1210,7 +1228,7 @@ function weekDataNow_(weekStart, user) {
     memberCount: members.length,
     birthdays: birthdays_(week),
     holidays: holidays_(week),
-    members: isAdmin ? members.map(m => ({ email: lc_(m.email), name: m.name, team: m.team, invite: inviteEmail_(m, cfg) })) : [],
+    members: isAdmin ? members.map(m => ({ email: lc_(m.email), name: m.name, team: m.team, invite: inviteEmail_(m, cfg), reports: wantsReports_(m) })) : [],
     slots, removedSlots, registrations: regs, attendance,
     meetingLinks: meetingLinks_(week),
     feedback: feedbackFor_(week, user),
@@ -1699,6 +1717,11 @@ function cfg_() {
   DEFAULT_CONFIG.forEach(r => { o[r[0]] = r[1]; });
   rows_('Config').forEach(r => { if (r.key) o[r.key] = String(r.value); });
   return o;
+}
+
+/** Cột Members.reports: trống / yes = gửi góp ý sau buổi qua Teams, no = không gửi (vẫn xem trên site). */
+function wantsReports_(m) {
+  return ['no', 'n', 'false', '0', 'off', 'không', 'khong'].indexOf(lc_(m.reports)) < 0;
 }
 
 function member_(email) {

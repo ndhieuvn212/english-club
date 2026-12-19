@@ -274,6 +274,7 @@
     <section class="card">
       <div class="sec-head"><div><h3>📝 My feedback</h3>
         <p class="muted small">Notes from the tutor after each session: what you did well, what to work on, and phrases to try next time. Only you (and the tutor) can see this page.</p></div></div>
+      <label class="row small fb-pref"><input type="checkbox" data-act="my-reports" ${S.fb.reports === false ? '' : 'checked'}> 📨 Also send my session feedback to me in Teams</label>
       ${items.length ? items.map(f => `
         <div class="fb-card">
           <h4>${esc(f.label || f.slotId)} · ${f.day ? DL[f.day] + ' ' : ''}${dm(f.date || f.weekStart)}/${String(f.date || f.weekStart).slice(0, 4)} <small class="muted">${fbStats(f)}</small></h4>
@@ -300,8 +301,9 @@
     const signed = slotNow.type === 'all' ? d.members.length : activeRegs(S.fbSlot).length;
     const attRows = (d.attendance || []).filter(a => a.slotId === S.fbSlot);
     const joined = attRows.filter(a => a.present).length;
-    const unsent = list.filter(f => !f.sentAt).map(f => f.id);
-    const sentChip = f => f.sentAt ? `<span class="chip approved" title="Sent in Teams ${esc(f.sentAt)}">📨 Sent ${esc(String(f.sentAt).slice(8, 10) + '/' + String(f.sentAt).slice(5, 7) + ' ' + String(f.sentAt).slice(11, 16))}</span>` : '';
+    const offSet = new Set((d.members || []).filter(m => m.reports === false).map(m => m.email));
+    const unsent = list.filter(f => !f.sentAt && !offSet.has(f.email)).map(f => f.id);
+    const sentChip = f => offSet.has(f.email) && !f.sentAt ? '<span class="chip" title="This member turned off session feedback in Teams – publishing shows it on the site only">🔕 Teams off</span>' : f.sentAt ? `<span class="chip approved" title="Sent in Teams ${esc(f.sentAt)}">📨 Sent ${esc(String(f.sentAt).slice(8, 10) + '/' + String(f.sentAt).slice(5, 7) + ' ' + String(f.sentAt).slice(11, 16))}</span>` : '';
     const ta = (f, k, rows) => `<textarea rows="${rows}" data-fb="${f.id}" data-k="${k}" placeholder="One point per line">${esc((f[k] || []).join('\n'))}</textarea>`;
     const cards = list.length ? list.map(f => `
       <div class="fb-card edit ${f.status}">
@@ -1296,6 +1298,11 @@
     'fb-delete': el => { if (confirm('Delete this feedback?')) mutate('deleteFeedback', { ids: [el.dataset.id] }); },
     'fb-process': () => { if (confirm('Make the report for this session from its Teams transcript?\n\nIf automatic sending is on, the notes are also published and sent to each person in Teams. Otherwise they are saved as drafts.')) processReport(); },
     'fb-paste': () => importFb((($('#fb-json') || {}).value || '').trim()),
+    'my-reports': async el => {
+      const on = el.checked;
+      try { const r = await api('setMyReports', { on }); S.fb.reports = r.reports; toast(r.message, 'ok'); }
+      catch (e) { el.checked = !on; handleErr(e); }
+    },
     'fb-send': el => { if (confirm(`Send this feedback to ${el.dataset.name} in Teams? It will also be published on the site.`)) mutate('sendFeedback', { ids: [el.dataset.id] }); },
     'fb-send-all': el => { const ids = el.dataset.ids.split(','); if (confirm(`Send ${ids.length} feedback note(s) in Teams, each to its own member? They will also be published on the site.`)) mutate('sendFeedback', { ids }); },
     'rep-save': () => mutate('saveReport', { slotId: S.fbSlot, summary: ($('#rep-summary') || {}).value || '', support: (($('#rep-support') || {}).value || '').split('\n').map(t => t.trim()).filter(Boolean) }),

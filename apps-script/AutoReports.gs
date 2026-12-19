@@ -205,12 +205,15 @@ function autoSend_(week, slot, cfg, tries) {
   const slotId = String(slot.slotId);
   const mine = () => rows_('Feedback').filter(f => f.weekStart === week && String(f.slotId) === slotId && f.createdBy === AUTO_.USER.name);
   let err = '';
-  const ids = mine().filter(f => !f.sentAt).map(f => f.id);
+  const off = new Set(rows_('Members').filter(m => !wantsReports_(m)).map(m => lc_(m.email)));
+  const isOff = f => off.has(lc_(f.email));
+  const ids = mine().filter(f => !f.sentAt).map(f => f.id); // người đã tắt: sendFeedback chỉ công bố, không gửi
   autoPatch_(week, slotId, { tries: tries + 1 });
   if (ids.length) { try { ACTIONS.sendFeedback({ weekStart: week, ids: ids }, AUTO_.USER); } catch (e) { err = String(e.message || e); } }
-  const all = mine(), left = all.filter(f => !f.sentAt);
+  const all = mine().filter(f => !isOff(f)), left = all.filter(f => !f.sentAt), offNames = mine().filter(isOff).map(f => f.name);
   if (left.length && tries + 1 < AUTO_.MAX_SEND) { autoPatch_(week, slotId, { note: 'Not sent yet: ' + left.map(f => f.name).join(', ') + (err ? ' – ' + err.slice(0, 150) : '') }); return; }
   const text = 'Sent to ' + (all.length - left.length) + ' of ' + all.length + (left.length ? ' – not sent: ' + left.map(f => f.name).join(', ') : '') +
+    (offNames.length ? ' – not sent (turned off): ' + offNames.join(', ') : '') +
     (attendanceDone_(week, slotId) ? '' : ' – attendance from Teams was not available, please tick it by hand');
   autoPatch_(week, slotId, { status: left.length ? 'failed' : 'done', note: text });
   tellOwner_(cfg, slot.label + ' – feedback sent', text + '. See Admin → Session report.');
