@@ -33,6 +33,7 @@ const SHEETS = {
 
 const DEFAULT_CONFIG = [
   ['MIN_PER_WEEK', '2', 'Số buổi small group tối thiểu mỗi thành viên cần chọn mỗi tuần'],
+  ['MAX_PER_SESSION', '4', 'Số người tối đa trong mỗi buổi small group thường (Session 1, 2, …). Để trống = dùng cột capacity của sheet Slots. Buổi có tên riêng (Weekly review, All Members) luôn dùng capacity của Slots'],
   ['AUTO_APPROVE', 'false', 'true = đăng ký bị khoá (locked) ngay khi đăng ký'],
   ['ATTEND_MIN_MINUTES', '20', 'Số phút tối thiểu (từ file CSV điểm danh) để tính là có mặt'],
   ['REG_OPEN_WEEKS_AHEAD', '1', 'Được đăng ký trước tối đa bao nhiêu tuần'],
@@ -225,7 +226,8 @@ const ACTIONS = {
       assertOpen_(week, slot);
       const regs = activeRegs_(week, slot.slotId);
       if (regs.some(r => lc_(r.email) === lc_(user.email))) throw new Error('You have already signed up for this session');
-      if (regs.length >= Number(slot.capacity)) throw new Error('This session is full');
+      const cap = slotCap_(slot);
+      if (regs.length >= cap) throw new Error('This session is full');
       const auto = bool_(cfg_().AUTO_APPROVE);
       append_('Registrations', {
         id: newId_(),
@@ -240,7 +242,7 @@ const ACTIONS = {
         ['Session', slotText_(week, slot)],
         ['Topic', cleanTopic_(p.topic) || '–'],
         ['Status', auto ? 'Locked (auto)' : 'Signed up (not locked yet)'],
-        ['Seats', taken + '/' + slot.capacity + (taken >= Number(slot.capacity) ? ' – FULL' : '')],
+        ['Seats', taken + '/' + cap + (taken >= cap ? ' – FULL' : '')],
       ]];
       return { week: weekData_(week, user), warnings: [], message: auto ? 'Signed up and locked' : 'Signed up ✓' };
     });
@@ -268,7 +270,7 @@ const ACTIONS = {
       update_('Registrations', r, { status: 'cancelled', updatedAt: stamp_() });
       const facts = [['Member', r.name], ['Session', slot ? slotText_(r.weekStart, slot) : r.slotId]];
       if (lc_(r.email) !== lc_(user.email)) facts.push(['Cancelled by', user.name]);
-      if (slot) facts.push(['Seats left', String(Math.max(0, Number(slot.capacity) - activeRegs_(r.weekStart, slot.slotId).length))]);
+      if (slot) facts.push(['Seats left', String(Math.max(0, slotCap_(slot) - activeRegs_(r.weekStart, slot.slotId).length))]);
       note = facts;
       return { week: weekData_(p.weekStart || r.weekStart, user), warnings: [], message: 'Sign-up cancelled' };
     });
@@ -303,8 +305,8 @@ const ACTIONS = {
         topic: cleanTopic_(p.topic), status: 'approved', createdAt: stamp_(), updatedAt: stamp_(),
         approvedBy: user.email, approvedAt: stamp_(),
       });
-      const full = regs.length + 1 > Number(slot.capacity);
-      note = [['Member', m.name], ['Session', slotText_(week, slot)], ['Added by', user.name], ['Seats', (regs.length + 1) + '/' + slot.capacity]];
+      const cap = slotCap_(slot), full = regs.length + 1 > cap;
+      note = [['Member', m.name], ['Session', slotText_(week, slot)], ['Added by', user.name], ['Seats', (regs.length + 1) + '/' + cap]];
       return { week: null, warnings: [], message: 'Added ' + m.name + (full ? ' (over capacity)' : ''), _w: week, _s: String(slot.slotId) };
     });
     const sync = syncMeeting_(res._w, res._s, user);
@@ -1201,7 +1203,7 @@ function weekDataNow_(weekStart, user) {
     const out = {
       slotId: String(s.slotId), label: labels[String(s.slotId)] || s.label, day: s.day,
       start: s.start, end: s.end, type: s.type === 'all' ? 'all' : 'small',
-      capacity: Number(s.capacity) || 4, moved: s.moved || '',
+      capacity: slotCap_(s, cfg), moved: s.moved || '',
     };
     if (s.usual) out.usual = s.usual;
     if (s.off) out.off = s.moved;
@@ -1772,6 +1774,17 @@ function effSlot_(b, week, ovs) {
 
 function overrides_() {
   return rows_('SlotOverrides');
+}
+
+/**
+ * Số người tối đa của 1 buổi. Buổi small group thường ("Session N") dùng Config.MAX_PER_SESSION;
+ * buổi có tên riêng (Weekly/Monthly review, All Members) và khi MAX_PER_SESSION trống thì dùng cột capacity của Slots.
+ */
+function slotCap_(s, cfg) {
+  const own = Number(s.capacity) || 4;
+  const regular = s.type !== 'all' && /^(session \d*)?$/i.test(String(s.label || '').trim());
+  const max = Number((cfg || cfg_()).MAX_PER_SESSION);
+  return regular && max > 0 ? max : own;
 }
 
 function slotAt_(week, id) {
