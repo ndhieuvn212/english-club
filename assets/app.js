@@ -204,7 +204,7 @@
     const app = $('#app');
     if (!S.token) { app.innerHTML = loginView(); $('#modal-root').innerHTML = ''; return; }
     if (S.data && isTutor() && S.tab === 'feedback') S.tab = 'calendar';
-    app.innerHTML = headerView() + (S.data ? (tabsView() + (S.tab === 'feedback' ? myFeedbackView() : weekBar() + (S.tab === 'admin' && isAdmin() ? adminView() : calendarView()))) : '<div class="card loading">Loading…</div>');
+    app.innerHTML = headerView() + (S.data ? (tabsView() + channelBar() + (S.tab === 'feedback' ? myFeedbackView() : weekBar() + (S.tab === 'admin' && isAdmin() ? adminView() : calendarView()))) : '<div class="card loading">Loading…</div>');
     $('#modal-root').innerHTML = !S.data ? '' : S.move ? moveView() : S.modal ? modalView() : '';
   }
 
@@ -239,6 +239,14 @@
         <button class="btn ghost sm" data-act="logout">Sign out</button>
       </div>
     </header>`;
+  }
+
+  // Teams channel where club news is shared (Config → TEAMS_CHANNEL_URL; hidden when empty)
+  function channelBar() {
+    const url = S.data.config.TEAMS_CHANNEL_URL;
+    if (!url) return '';
+    return `<div class="channel-bar"><span>📢 Club news, schedule changes and materials are shared in our <b>Teams channel</b> – please join and turn on notifications.</span>
+      <a class="btn sm primary" href="${esc(url)}" target="_blank" rel="noopener">Open the channel</a></div>`;
   }
 
   function tabsView() {

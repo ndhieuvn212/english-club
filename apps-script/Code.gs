@@ -53,6 +53,7 @@ const DEFAULT_CONFIG = [
   ['AUTO_REPORT_OWNER', '', 'Email Teams của người nhận tin báo khi report tự động đã gửi hoặc bị lỗi. Để trống = không báo'],
   ['SEND_BEFORE', 'no', 'yes = buổi nào chưa gửi lời mời Teams thì tự gửi trước giờ học SEND_BEFORE_HOURS tiếng, chỉ cho người đã đăng ký (không ai đăng ký thì thôi), và khoá các sign-up của buổi đó. Kiểm tra mỗi 15 phút'],
   ['SEND_BEFORE_HOURS', '1', 'Gửi lời mời trước giờ học bao nhiêu tiếng khi SEND_BEFORE = yes (vd. 1, 2, 0.5)'],
+  ['TEAMS_CHANNEL_URL', '', 'Link Teams channel của club (Teams → channel → … → Get link to channel). Có link thì trang web hiện "📢 Club updates" cho mọi người sau khi đăng nhập. Để trống = ẩn'],
   ['SYNC_ON_SIGNUP', 'no', 'yes = khi thành viên tự đăng ký / huỷ một buổi đã gửi lời mời Teams thì cập nhật lời mời ngay (flow Update meeting). no = không cập nhật. Tutor thêm người vào buổi thì luôn cập nhật'],
   ['AUTO_LOCK_SEND', 'yes', 'yes = 00:00 thứ Hai tự khoá lịch tuần đó, 00:05 tự gửi lời mời Teams cho người đã đăng ký (buổi không ai đăng ký thì không gửi). no = không tự khoá, không tự gửi: admin khoá (Approve & lock) và gửi (🤖 Send) bằng tay'],
 ];
@@ -1299,6 +1300,7 @@ function weekDataNow_(weekStart, user) {
     user: publicUser_(user),
     config: {
       MIN_PER_WEEK: Number(cfg.MIN_PER_WEEK || 2),
+      TEAMS_CHANNEL_URL: /^https:\/\/teams\.(microsoft|cloud\.microsoft|live)\.com\//.test(String(cfg.TEAMS_CHANNEL_URL || '').trim()) ? String(cfg.TEAMS_CHANNEL_URL).trim() : '',
       REG_OPEN_WEEKS_AHEAD: Number(cfg.REG_OPEN_WEEKS_AHEAD || 1),
       AUTO_APPROVE: bool_(cfg.AUTO_APPROVE),
       AUTO_LOCK_SEND: autoLockSend_(cfg),

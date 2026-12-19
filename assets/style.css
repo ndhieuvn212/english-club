@@ -433,3 +433,8 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .trend { display: inline-flex; gap: 3px; }
 .trend .tw { font-size: 11px; padding: 1px 5px; border-radius: 6px; background: #eef4fd; color: var(--muted); }
 .trend .tw:last-child { background: #dbe9fb; color: var(--ink); font-weight: 600; }
+
+/* Teams channel link under the tabs */
+.channel-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin: -4px 0 14px; padding: 10px 14px; border-radius: 10px; background: #eef0ff; border: 1px solid #d6daff; font-size: 14px; }
+.channel-bar .btn { white-space: nowrap; }
