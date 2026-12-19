@@ -158,7 +158,27 @@ function monthlyReviewJob() {
  * ============================================================= */
 
 function doGet() {
+  autoConfigKeys_();
   return json_({ ok: true, data: { service: 'english-club', time: nowVN_() } });
+}
+
+/**
+ * Thêm các key mới của DEFAULT_CONFIG vào sheet Config (chỉ thêm, không sửa giá trị có sẵn),
+ * 1 lần cho mỗi bộ key mới – sau khi deploy không cần chạy setup bằng tay.
+ */
+function autoConfigKeys_() {
+  try {
+    const sig = DEFAULT_CONFIG.map(r => r[0]).join(',');
+    const props = PropertiesService.getScriptProperties();
+    if (props.getProperty('CONFIG_KEYS') === sig) return;
+    withLock_(() => {
+      if (props.getProperty('CONFIG_KEYS') === sig) return;
+      ensureConfigKeys_();
+      props.setProperty('CONFIG_KEYS', sig);
+    });
+  } catch (err) {
+    console.warn('autoConfigKeys_: ' + err);
+  }
 }
 
 function doPost(e) {
@@ -166,6 +186,7 @@ function doPost(e) {
   const t0 = Date.now();
   try {
     const req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    autoConfigKeys_();
     const fn = ACTIONS[req.action];
     if (!fn) throw new Error('Unknown action: ' + req.action);
     const run = () => {
