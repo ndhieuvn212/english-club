@@ -5,7 +5,7 @@
   const DEMO = !CFG.API_URL;
   const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
   const DAY_LONG = { MON: 'Monday', TUE: 'Tuesday', WED: 'Wednesday', THU: 'Thursday', FRI: 'Friday', SAT: 'Saturday', SUN: 'Sunday' };
-  const ROW = 52; // px per hour
+  const ROW = 60; // px per hour (45-min block = 41px)
   const TOPIC_IDEAS = ['Daily stand-up in English', 'Explaining a bug to a customer', 'Code review vocabulary', 'Small talk & weekend plans', 'Presenting a demo', 'Writing clear emails'];
 
   const $ = (s, r = document) => r.querySelector(s);
@@ -607,12 +607,10 @@
     const n = activeRegs(s.slotId).length, cap = s.capacity;
     const lv = level(n, cap);
     const mine = myReg(s.slotId);
-    const dots = cap <= 8 ? Array.from({ length: cap }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('') : '';
     return `<button class="slot ${lv} ${s.type === 'all' ? 'all' : ''} ${mine ? 'mine' : ''} ${past ? 'past' : ''} ${drag}" style="${style}" data-act="open" data-slot="${s.slotId}"
-        title="${esc(s.label)} · ${n}/${cap} registered">
+        title="${esc(s.label)} · ${s.start}–${s.end} · ${n}/${cap} registered${n >= cap ? ' (full)' : ''}">
       <span class="s-title">${esc(s.label)}${movedBadge(s)}${joinUrl(s.slotId) ? ' <span title="Teams meeting ready">🎥</span>' : ''}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : '✓'}</span>` : ''}</span>
-      <span class="s-time">${s.start}–${s.end}</span>
-      <span class="s-count"><span class="dots">${dots}</span>${n}/${cap}${n >= cap ? ' · Full' : ''}</span>${rz}
+      <span class="s-meta"><span class="s-time">${s.start}</span> · <span class="s-count">${n}/${cap}${n >= cap ? ' Full' : ''}</span></span>${rz}
     </button>`;
   }
 

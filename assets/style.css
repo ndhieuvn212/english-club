@@ -202,16 +202,17 @@ textarea { resize: vertical; }
 .work span { font-size: 14px; }
 
 .slot {
-  position: absolute; left: 5px; right: 5px; z-index: 2;
-  display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 1px;
-  border: 1.5px solid; border-radius: 8px; padding: 2px 4px;
+  position: absolute; left: 4px; right: 4px; z-index: 2;
+  display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 0;
+  border: 1.5px solid; border-radius: 6px; padding: 1px 4px;
   font: inherit; cursor: pointer; text-align: center; overflow: hidden;
   transition: transform .12s, box-shadow .12s;
 }
 .slot:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(16, 24, 40, .14); z-index: 3; }
-.slot .s-title { font-weight: 700; font-size: 13px; line-height: 1.15; display: flex; align-items: center; gap: 4px; }
-.slot .s-time { font-size: 11.5px; line-height: 1.15; opacity: .9; }
-.slot .s-count { font-size: 11.5px; font-weight: 700; line-height: 1.2; display: flex; align-items: center; gap: 5px; }
+.slot .s-title, .slot .s-meta { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.slot .s-title { font-weight: 700; font-size: 12px; line-height: 16px; }
+.slot .s-meta { font-size: 11px; line-height: 14px; opacity: .92; }
+.slot .s-count { font-weight: 700; }
 .slot .dots, .ag-slot .dots { display: inline-flex; gap: 2px; }
 .slot .dots i, .ag-slot .dots i { width: 6px; height: 6px; border-radius: 50%; border: 1px solid currentColor; opacity: .55; }
 .slot .dots i.on, .ag-slot .dots i.on { background: currentColor; opacity: 1; }
@@ -220,11 +221,14 @@ textarea { resize: vertical; }
 .slot.mid, .ag-slot.mid { background: var(--mid-bg); border-color: var(--mid-bd); color: var(--mid-ink); }
 .slot.full, .ag-slot.full { background: var(--full-bg); border-color: var(--full-bd); color: var(--full-ink); }
 .slot.all, .ag-slot.all { background: var(--all-bg); border-color: var(--all-bg); color: var(--all-ink); }
-.slot.mine, .ag-slot.mine { box-shadow: 0 0 0 2.5px var(--mine); }
+.slot.mine { box-shadow: inset 0 0 0 1px var(--mine); }
+.ag-slot.mine { box-shadow: 0 0 0 2.5px var(--mine); }
 /* Buổi mình đã chọn: tô hẳn màu xanh đậm để nhìn lướt là thấy */
 .slot.mine:not(.all), .ag-slot.mine:not(.all) { background: var(--mine); border-color: var(--mine); color: #fff; }
-.slot.mine.all, .ag-slot.mine.all { box-shadow: 0 0 0 3px #ffb300; }
+.slot.mine.all { border-color: #ffb300; box-shadow: inset 0 0 0 1.5px #ffb300; }
+.ag-slot.mine.all { box-shadow: 0 0 0 3px #ffb300; }
 .slot.past, .ag-slot.past { opacity: .45; filter: grayscale(.4); }
+.slot .s-badge { margin-left: 3px; font-size: 9px; line-height: 12px; }
 .s-badge { font-size: 10px; background: #fff; border-radius: 99px; padding: 0 4px; line-height: 14px; }
 .s-badge.approved { color: #0d4a94; }
 .s-badge.pending { color: var(--warn); }
