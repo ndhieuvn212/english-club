@@ -50,7 +50,7 @@ const DEFAULT_CONFIG = [
   ['CLAUDE_TASK_URL', '', 'Fire URL của tác vụ cloud "English Club report" (claude.ai/code/routines → Edit → Trigger → API). Cần cho AUTO_REPORTS và nút Process'],
   ['CLAUDE_TASK_TOKEN', '', 'Token của trigger API đó (chỉ hiện 1 lần khi tạo)'],
   ['AUTO_REPORT_OWNER', '', 'Email Teams của người nhận tin báo khi report tự động đã gửi hoặc bị lỗi. Để trống = không báo'],
-  ['SEND_BEFORE', 'no', 'yes = buổi nào chưa gửi lời mời Teams thì tự gửi trước giờ học SEND_BEFORE_HOURS tiếng, chỉ cho người đã đăng ký (không ai đăng ký thì thôi), và khoá các sign-up của buổi đó. Kiểm tra mỗi 15 phút'],
+  ['SEND_BEFORE', 'no', 'yes = buổi nào chưa gửi lời mời Teams thì tự gửi trước giờ học SEND_BEFORE_HOURS tiếng, chỉ cho người đã đăng ký (không ai đăng ký thì thôi); không khoá sign-up. Kiểm tra mỗi 15 phút'],
   ['SEND_BEFORE_HOURS', '1', 'Gửi lời mời trước giờ học bao nhiêu tiếng khi SEND_BEFORE = yes (vd. 1, 2, 0.5)'],
   ['TEAMS_CHANNEL_URL', '', 'Link Teams channel của club (Teams → channel → … → Get link to channel). Có link thì trang web hiện "📢 Club updates" cho mọi người sau khi đăng nhập. Để trống = ẩn'],
   ['SYNC_ON_SIGNUP', 'no', 'yes = khi thành viên tự đăng ký / huỷ một buổi đã gửi lời mời Teams thì cập nhật lời mời ngay (flow Update meeting). no = không cập nhật. Tutor thêm người vào buổi / Reject thì luôn cập nhật'],
@@ -130,7 +130,7 @@ function setupMeetingTrigger() {
 
 /**
  * Mỗi 15 phút: khi Config.SEND_BEFORE = yes, buổi nào bắt đầu trong SEND_BEFORE_HOURS tiếng tới mà chưa gửi lời mời
- * thì khoá các sign-up của buổi đó rồi gửi lời mời cho người đã đăng ký. Buổi đã gửi / không ai đăng ký thì bỏ qua.
+ * thì gửi lời mời cho người đã đăng ký (không khoá sign-up). Buổi đã gửi / không ai đăng ký thì bỏ qua.
  */
 function sendBeforeJob() {
   const cfg = cfg_();
@@ -150,9 +150,6 @@ function sendBeforeJob() {
       return at > now && at <= until && !sent[s.slotId] && activeRegs_(week, s.slotId).length;
     }).map(s => s.slotId);
     if (!due.length) return;
-    withLock_(() => rows_('Registrations')
-      .filter(r => r.weekStart === week && due.indexOf(String(r.slotId)) >= 0 && r.status === 'pending')
-      .forEach(r => update_('Registrations', r, { status: 'approved', approvedBy: 'auto', approvedAt: stamp_(), updatedAt: stamp_() })));
     try { Logger.log(sendMeetings_(week, due, false, sys).message); } catch (e) { console.warn('sendBeforeJob: ' + e); }
   });
 }
@@ -1110,7 +1107,7 @@ function sendMeetings_(week, slotIds, force, user) {
   const fails = [];
   list.forEach(s => {
     const date = slotDate_(week, s.day);
-    if (date + 'T' + s.start <= nowVN_()) { skipped++; return; }
+    if (date + 'T' + s.end <= nowVN_()) { skipped++; return; } // buổi đã kết thúc
     if (sent[s.slotId] && !force) { skipped++; return; }
     const body = meetingBody_(week, s, d, cfg);
     if (!body) { empty++; return; }

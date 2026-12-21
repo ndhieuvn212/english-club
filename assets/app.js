@@ -716,12 +716,12 @@
   function meetingsSection() {
     const d = S.data;
     const list = d.slots.slice().sort((a, b) => (DAYS.indexOf(a.day) - DAYS.indexOf(b.day)) || (toMin(a.start) - toMin(b.start)));
-    const upcoming = list.filter(s => !isPast(s) && attendees(s).length);
+    const upcoming = list.filter(s => !isEnded(s) && attendees(s).length);
     const sentBy = {};
     list.forEach(s => { const m = lastSent(s.slotId); if (m) sentBy[s.slotId] = m; });
     const toSend = upcoming.filter(s => !sentBy[s.slotId]);
     const rows = list.map(s => {
-      const past = isPast(s), emails = attendees(s), sent = sentBy[s.slotId];
+      const past = isEnded(s), emails = attendees(s), sent = sentBy[s.slotId];
       const jl = joinUrl(s.slotId);
       const status = (jl ? `<a class="btn xs primary" href="${esc(jl)}" target="_blank" rel="noopener">🎥 Join</a> ` : '') + (sent ? `<span class="chip approved" title="Sent ${esc(sent.sentAt)} by ${esc(sent.sentBy)} to: ${esc(inviteeNames(sent.attendees).join(', '))}">✓ Invite sent ${esc(String(sent.sentAt).slice(8, 10) + '/' + String(sent.sentAt).slice(5, 7) + ' ' + String(sent.sentAt).slice(11, 16))}</span>${sent.start && sent.start !== s.start ? ' <span class="chip warn">time changed</span>' : ''}` : '');
       const who = activeRegs(s.slotId).map(r => esc(r.name)).join(', ');
@@ -741,12 +741,12 @@
     <section class="card">
       <div class="sec-head">
         <div><h3>📅 Teams meetings – week ${dm(d.weekStart)} – ${dm(addDays(d.weekStart, 6))}</h3>
-          <p class="muted small"><b>🤖 Send</b> creates the Teams meetings and sends the invites automatically (via the Power Automate flow in <code>Config → MEETING_FLOW_URL</code>); sessions already sent are skipped. <b>📅 Open in Teams</b> opens a pre-filled meeting form instead. Best done after Monday 00:00, when the week is locked. Use the arrows at the top to pick another week.</p></div>
+          <p class="muted small"><b>🤖 Send</b> creates the Teams meetings and sends the invites automatically (via the Power Automate flow in <code>Config → MEETING_FLOW_URL</code>); sessions already sent or already over are skipped. Sending never locks sign-ups: members can still sign up or cancel until the session ends, and the invite is updated for them. <b>📅 Open in Teams</b> opens a pre-filled meeting form instead. Use the arrows at the top to pick another week.</p></div>
         <div class="row">
           <a class="btn ghost" href="${esc(teamsLink(Object.assign({}, list.find(s => !isPast(s)) || list[0] || {}, { label: 'TEST meeting (no attendees)' }), []))}" target="_blank" rel="noopener" title="Opens a Teams meeting form with nobody invited – just to check that it works">🧪 Test (no attendees)</a>
           <button class="btn" data-act="copy-week-emails" ${upcoming.length ? '' : 'disabled'}>📋 All emails this week</button>
           <button class="btn" data-act="open-week-meetings" ${upcoming.length ? '' : 'disabled'}>📅 Open all ${upcoming.length} in Teams</button>
-          <button class="btn ok" data-act="send-meetings" ${toSend.length ? '' : 'disabled'}>🤖 Send ${toSend.length} invite(s)</button>
+          <button class="btn ok" data-act="send-meetings" ${toSend.length ? '' : 'disabled'}>🤖 Send all invitations this week (${toSend.length})</button>
           ${Object.keys(sentBy).length ? `<button class="btn ghost" data-act="reset-meetings" title="Mark every session of this week as not sent (history is kept)">↺ Reset week</button>` : ''}
         </div>
       </div>
@@ -1333,7 +1333,7 @@
       const sent = one && !!lastSent(one.slotId);
       const msg = one
         ? `${sent ? 'Send the invite for ' + one.label + ' AGAIN? People will get a second meeting.' : 'Create the Teams meeting for ' + one.label + ' and send the invite now?'}`
-        : 'Create a Teams meeting for every session this week that has sign-ups and has not been sent yet, and send the invites now?';
+        : 'Create a Teams meeting for every session this week that has sign-ups, has not ended and has not been sent yet, and send the invites now? Sign-ups are not locked.';
       if (!confirm(msg)) return;
       mutate('sendMeetings', one ? { slotIds: [one.slotId], force: sent } : {}).then(r => { if (r && S.modal) { S.modal = null; render(); } });
     },
