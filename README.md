@@ -213,7 +213,7 @@ Sau buổi họp, app hỏi Teams xem ai đã vào cuộc gọi rồi điểm da
 
 ### Số thứ tự buổi học
 
-Các buổi tên "Session N" được đánh số lại 1, 2, 3… theo ngày giờ trong từng tuần (`weekLabels_` trong `Code.gs`), nên số ghi trong sheet `Slots` không quan trọng. Buổi đã gửi lời mời Teams giữ số trong lời mời. Buổi "Self weekly review" rơi vào Chủ nhật cuối cùng của tháng tự đổi tên thành "Self monthly review". Tên khác ("All Members") giữ nguyên.
+Các buổi tên "Session N" hiện tên theo thứ-giờ bắt đầu của tuần đó (`weekLabels_` / `dayHourLabel_` trong `Code.gs`): Thứ 2 lúc 18:00 là "2-18", Thứ 7 lúc 07:00 là "7-7", Chủ nhật lúc 08:00 là "CN-8"; số ghi trong sheet `Slots` không quan trọng. Các tuần trước 21/12/2026 vẫn giữ tên cũ "Session 1, 2, 3…" (buổi đã gửi lời mời Teams giữ số trong lời mời). Buổi "Self weekly review" rơi vào Chủ nhật cuối cùng của tháng tự đổi tên thành "Self monthly review". Tên khác ("All Members") giữ nguyên.
 
 ### Lịch chuẩn (45 phút/buổi)
 

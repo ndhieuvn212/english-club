@@ -75,10 +75,11 @@ window.MockApi = (function () {
     return out;
   }
   const byTime = (a, b) => DAYS.indexOf(a.day) - DAYS.indexOf(b.day) || (a.start < b.start ? -1 : 1);
-  // "Session 1, 2, 3…" theo ngày giờ của tuần – giống weekLabels_ trong Code.gs
+  // tên buổi theo thứ-giờ ("2-18", "7-7", "CN-8") – giống weekLabels_ trong Code.gs
+  const DAY_NO = { MON: '2', TUE: '3', WED: '4', THU: '5', FRI: '6', SAT: '7', SUN: 'CN' };
+  const dayHour = s => { const p = s.start.split(':'); return DAY_NO[s.day] + '-' + Number(p[0]) + (p[1] !== '00' ? ':' + p[1] : ''); };
   function weekSlots(db, week) {
-    let n = 0;
-    return db.slots.map(s => effSlot(db, s, week)).sort(byTime).map(s => /^Session \d+$/.test(s.label) ? Object.assign(s, { label: s.off ? 'Session' : 'Session ' + (++n) }) : s);
+    return db.slots.map(s => effSlot(db, s, week)).sort(byTime).map(s => /^Session \d+$/.test(s.label) ? Object.assign(s, { label: dayHour(s) }) : s);
   }
   const slotAt = (db, w, id) => effSlot(db, db.slots.find(s => s.slotId === id), w);
 

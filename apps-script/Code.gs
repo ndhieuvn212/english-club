@@ -1983,7 +1983,8 @@ function slotAt_(week, id) {
 }
 
 /**
- * Số thứ tự buổi trong 1 tuần: "Session 1, 2, 3…" theo ngày giờ thực tế của tuần đó (bỏ qua buổi đã gỡ).
+ * Tên buổi "Session N" trong 1 tuần. Từ tuần SCHEDULE_FROM: thứ-giờ bắt đầu ("2-18", "CN-8", dayHourLabel_).
+ * Các tuần trước: "Session 1, 2, 3…" theo ngày giờ thực tế của tuần đó (bỏ qua buổi đã gỡ).
  * Buổi đã gửi lời mời Teams giữ số trong lời mời; các buổi khác lấy số còn trống. Tên khác ("All Members"…) giữ nguyên.
  */
 function weekLabels_(week) {
@@ -1997,6 +1998,10 @@ function weekLabels_(week) {
       if (date.slice(0, 7) !== addDays_(date, 7).slice(0, 7) && !(m && /weekly review/i.test(String(m.subject)))) out[String(s.slotId)] = 'Self monthly review';
     });
     const numbered = slots.filter(s => s.type !== 'all' && /^Session \d+$/.test(String(s.label).trim()));
+    if (week >= SCHEDULE_FROM) { // từ lịch 45 phút: tên = thứ-giờ bắt đầu, vd "2-18", "7-7", "CN-8"
+      numbered.forEach(s => { out[String(s.slotId)] = dayHourLabel_(s.day, s.start); });
+      return out;
+    }
     numbered.forEach(s => {
       const m = sent[String(s.slotId)] && String(sent[String(s.slotId)].subject).match(/ – (Session \d+) \(/);
       out[String(s.slotId)] = m ? m[1] : '';
@@ -2010,6 +2015,13 @@ function weekLabels_(week) {
     });
     return out;
   });
+}
+
+/** Tên buổi theo thứ-giờ: MON 18:00 → "2-18", SAT 07:00 → "7-7", SUN 08:00 → "CN-8", giờ lẻ thì "2-8:30". */
+function dayHourLabel_(day, start) {
+  const d = { MON: '2', TUE: '3', WED: '4', THU: '5', FRI: '6', SAT: '7', SUN: 'CN' }[String(day).toUpperCase()] || String(day);
+  const p = hhmm_(start).split(':');
+  return d + '-' + Number(p[0]) + (p[1] && p[1] !== '00' ? ':' + p[1] : '');
 }
 
 function labelled_(week, b) {

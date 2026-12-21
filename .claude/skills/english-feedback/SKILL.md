@@ -15,7 +15,7 @@ The goal is **learning feedback** for each member, not an assessment. Give no sc
 Keep the files in `transcripts/`. That folder is git-ignored and must never be committed or pushed.
 
 ### Fetching the transcript from OneDrive (Aufnahmen)
-Teams saves each recorded meeting in the organizer's OneDrive folder `Documents/Aufnahmen` (German for Recordings) as `English Club – Session N (Day DDMM)-<date>UTC-Meeting Recording.mp4`. The transcript is attached to the recording, not a separate file. A session that was recorded in two parts has two files.
+Teams saves each recorded meeting in the organizer's OneDrive folder `Documents/Aufnahmen` (German for Recordings) as `English Club – <session name> (Day DDMM)-<date>UTC-Meeting Recording.mp4`, where the session name is `Session N` before 21/12/2026 and the weekday-hour name (`2-18`, `7-7`, `CN-8`) from then on. The transcript is attached to the recording, not a separate file. A session that was recorded in two parts has two files.
 1. Open the folder in the built-in browser (the user is signed in there):
    `https://cbxgroup-my.sharepoint.com/my?id=%2Fpersonal%2Fhieu%5Fnguyen%5Fcisbox%5Fcom%2FDocuments%2FAufnahmen`
 2. In that tab, run JavaScript (same-origin, uses the user's session):
