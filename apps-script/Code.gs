@@ -240,10 +240,11 @@ function autoConfigKeys_() {
  * - thêm các buổi 45 phút mới từ tuần SCHEDULE_FROM (tuần sau nếu trùng giờ 1 buổi cũ còn giữ); bỏ buổi trùng giờ buổi có tên riêng (review, All Members).
  * Lần 2 (v45h): buổi 45 phút lệch giờ (vd 18:45) của lần 1 dừng lại (tuần đầu đã có người đăng ký/đã gửi lời mời thì giữ tuần đó), thêm buổi đúng giờ chẵn còn thiếu.
  * Lần 3 (v45h2): buổi "Session N" cũ còn giữ tuần SCHEDULE_FROM cũng rút còn 45 phút (cả dời giờ áp dụng tuần đó).
+ * Lần 4 (v45h3): buổi Self weekly/monthly review cũng 45 phút.
  * Các tuần trước giữ nguyên lịch cũ (cột fromWeek / toWeek của sheet Slots).
  */
 const SCHEDULE_FROM = '2026-12-21';
-const SCHEDULE_VERSION = 'v45h2-' + SCHEDULE_FROM;
+const SCHEDULE_VERSION = 'v45h3-' + SCHEDULE_FROM;
 
 function migrateSchedule_() {
   try {
@@ -263,12 +264,22 @@ function migrateSchedule_() {
       const log = { renamed: 0, stopped: 0, keptThisWeek: [], added: 0, skipped: [], shortened: 0 };
       const named = [], kept = [];
       const wanted = scheduleSlots_().map(n => n.slotId);
+      const short = t => hm(toMin(t) + SESSION_MIN);
+      const setEnd = (shName, r, t) => sheet_(shName).getRange(r._row, sheet_(shName).getRange(1, 1, 1, sheet_(shName).getLastColumn()).getValues()[0].indexOf('end') + 1).setNumberFormat('@').setValue(t);
       rows_('Slots').filter(isActive_).forEach(b => {
         const label = String(b.label || '').trim();
         if (/^weekly review$/i.test(label)) { sh.getRange(b._row, col('label')).setValue('Self weekly review'); log.renamed++; }
         if (/^monthly review$/i.test(label)) { sh.getRange(b._row, col('label')).setValue('Self monthly review'); log.renamed++; }
         if (b.toWeek && String(b.toWeek) < W) return;
         const cur = effSlot_(b, W, ovs);
+        if (/^(self )?(weekly|monthly) review$/i.test(label)) { // buổi review cũng 45 phút (từ tuần W)
+          log.review = log.review || [];
+          if (b.start && hhmm_(b.end) !== short(b.start)) { setEnd('Slots', b, short(b.start)); log.reviewShortened = (log.reviewShortened || 0) + 1; }
+          ovs.filter(o => String(o.slotId) === String(b.slotId) && o.start && (o.weekStart >= W || o.scope === 'from'))
+            .forEach(o => { if (hhmm_(o.end) !== short(o.start)) { setEnd('SlotOverrides', o, short(o.start)); log.reviewShortened = (log.reviewShortened || 0) + 1; } });
+          if (cur.start) cur.end = short(cur.start);
+          log.review.push(label + ' ' + cur.day + ' ' + cur.start + '–' + cur.end);
+        }
         if (!regular(b)) { if (!cur.off) named.push(cur); return; }
         const grid = /^[A-Z]{3}\d{4}$/.test(String(b.slotId)) && String(b.fromWeek) >= W;
         if (grid && wanted.indexOf(String(b.slotId)) >= 0) return; // vẫn có trong lịch mới
@@ -279,8 +290,6 @@ function migrateSchedule_() {
           log.stopped++; return;
         }
         if (String(b.toWeek) === W) { // buổi cũ đã giữ tuần này ở lần chuyển trước: rút còn 45 phút
-          const short = t => hm(toMin(t) + SESSION_MIN);
-          const setEnd = (shName, r, t) => sheet_(shName).getRange(r._row, sheet_(shName).getRange(1, 1, 1, sheet_(shName).getLastColumn()).getValues()[0].indexOf('end') + 1).setNumberFormat('@').setValue(t);
           if (b.start && hhmm_(b.end) !== short(b.start)) { setEnd('Slots', b, short(b.start)); log.shortened++; }
           ovs.filter(o => String(o.slotId) === String(b.slotId) && o.start && (o.weekStart === W || (o.scope === 'from' && o.weekStart <= W)))
             .forEach(o => { if (hhmm_(o.end) !== short(o.start)) { setEnd('SlotOverrides', o, short(o.start)); log.shortened++; } });
