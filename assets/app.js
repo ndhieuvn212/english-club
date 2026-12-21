@@ -610,7 +610,7 @@
     return `<button class="slot ${lv} ${s.type === 'all' ? 'all' : ''} ${mine ? 'mine' : ''} ${past ? 'past' : ''} ${drag}" style="${style}" data-act="open" data-slot="${s.slotId}"
         title="${esc(s.label)} · ${s.start}–${s.end} · ${n}/${cap} registered${n >= cap ? ' (full)' : ''}">
       <span class="s-title">${esc(s.label)}${movedBadge(s)}${joinUrl(s.slotId) ? ' <span title="Teams meeting ready">🎥</span>' : ''}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : '✓'}</span>` : ''}</span>
-      <span class="s-meta"><span class="s-time">${s.start}–${s.end}</span></span>${rz}
+      <span class="s-meta"><span class="s-time">${s.start}–${s.end}</span>${n ? ` · <span class="s-count">👤 ${n}</span>` : ''}</span>${rz}
     </button>`;
   }
 
