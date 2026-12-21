@@ -217,7 +217,7 @@ Các buổi tên "Session N" được đánh số lại 1, 2, 3… theo ngày gi
 
 ### Lịch chuẩn (45 phút/buổi)
 
-Từ tuần 21/12/2026: mỗi buổi 45 phút, bắt đầu đúng giờ chẵn (`SCHEDULE` trong `Code.gs`). Thứ 2–6: 08:00, 18:00, 19:00, 20:00, 21:00 (5 buổi/ngày); Thứ 7 và Chủ nhật: 07:00, 08:00 … 21:00 (15 buổi/ngày, buổi cuối 21:00–21:45). Lần deploy đầu tiên tự chuyển sheet `Slots` sang lịch này (`migrateSchedule_`): buổi "Session N" cũ có `toWeek`, buổi mới có `fromWeek`, nên các tuần trước vẫn giữ lịch cũ. Buổi mới trùng giờ một buổi có tên riêng (review, All Members) thì không tạo. Lần chuyển thứ 2 (`v45h`) dừng các buổi 45 phút lệch giờ (vd 18:45) và thêm buổi đúng giờ còn thiếu. Kết quả chuyển đổi hiện ở `schedule` khi mở URL Web app.
+Từ tuần 21/12/2026: mỗi buổi 45 phút, bắt đầu đúng giờ chẵn (`SCHEDULE` trong `Code.gs`). Thứ 2–6: 08:00, 18:00, 19:00, 20:00, 21:00, 22:00 (6 buổi/ngày); Thứ 7 và Chủ nhật: 07:00, 08:00 … 22:00 (16 buổi/ngày, buổi cuối 22:00–22:45). Lần deploy đầu tiên tự chuyển sheet `Slots` sang lịch này (`migrateSchedule_`): buổi "Session N" cũ có `toWeek`, buổi mới có `fromWeek`, nên các tuần trước vẫn giữ lịch cũ. Buổi mới trùng giờ một buổi có tên riêng (review, All Members) thì không tạo. Lần chuyển thứ 2 (`v45h`) dừng các buổi 45 phút lệch giờ (vd 18:45) và thêm buổi đúng giờ còn thiếu. Kết quả chuyển đổi hiện ở `schedule` khi mở URL Web app.
 
 ### Session report tự động (nút **⚙️ Check & create report** và `AUTO_REPORTS`)
 

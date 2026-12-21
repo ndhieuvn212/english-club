@@ -59,13 +59,13 @@ const DEFAULT_CONFIG = [
 
 /**
  * Lịch chuẩn (từ 21/12/2026): mỗi buổi 45 phút, bắt đầu đúng giờ chẵn (:00), buổi sau bắt đầu ở giờ chẵn kế tiếp.
- * Thứ 2–6: 08:00, 18:00, 19:00, 20:00, 21:00; Thứ 7, Chủ nhật: 07:00, 08:00 … 21:00 (buổi cuối 21:00–21:45).
+ * Thứ 2–6: 08:00, 18:00, 19:00, 20:00, 21:00, 22:00; Thứ 7, Chủ nhật: 07:00, 08:00 … 22:00 (buổi cuối 22:00–22:45).
  */
 const SESSION_MIN = 45;
 const SCHEDULE = {
-  MON: [['08:00', '09:00'], ['18:00', '22:00']], TUE: [['08:00', '09:00'], ['18:00', '22:00']],
-  WED: [['08:00', '09:00'], ['18:00', '22:00']], THU: [['08:00', '09:00'], ['18:00', '22:00']],
-  FRI: [['08:00', '09:00'], ['18:00', '22:00']], SAT: [['07:00', '22:00']], SUN: [['07:00', '22:00']],
+  MON: [['08:00', '09:00'], ['18:00', '22:45']], TUE: [['08:00', '09:00'], ['18:00', '22:45']],
+  WED: [['08:00', '09:00'], ['18:00', '22:45']], THU: [['08:00', '09:00'], ['18:00', '22:45']],
+  FRI: [['08:00', '09:00'], ['18:00', '22:45']], SAT: [['07:00', '22:45']], SUN: [['07:00', '22:45']],
 };
 
 function scheduleSlots_() {
@@ -241,10 +241,11 @@ function autoConfigKeys_() {
  * Lần 2 (v45h): buổi 45 phút lệch giờ (vd 18:45) của lần 1 dừng lại (tuần đầu đã có người đăng ký/đã gửi lời mời thì giữ tuần đó), thêm buổi đúng giờ chẵn còn thiếu.
  * Lần 3 (v45h2): buổi "Session N" cũ còn giữ tuần SCHEDULE_FROM cũng rút còn 45 phút (cả dời giờ áp dụng tuần đó).
  * Lần 4 (v45h3): buổi Self weekly/monthly review cũng 45 phút.
+ * Lần 5 (v45h4): thêm buổi 22:00–22:45 mỗi ngày.
  * Các tuần trước giữ nguyên lịch cũ (cột fromWeek / toWeek của sheet Slots).
  */
 const SCHEDULE_FROM = '2026-12-21';
-const SCHEDULE_VERSION = 'v45h3-' + SCHEDULE_FROM;
+const SCHEDULE_VERSION = 'v45h4-' + SCHEDULE_FROM;
 
 function migrateSchedule_() {
   try {
