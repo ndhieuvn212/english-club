@@ -165,7 +165,17 @@
   const isPast = s => slotDate(s) + 'T' + s.start <= nowStr(); // started
   const isEnded = s => slotDate(s) + 'T' + s.end <= nowStr(); // members can sign up / cancel until the session ends
   const stCls = st => (st === 'approved' ? 'locked' : st); // locked (blue) must not look like attended (green)
-  const ST = { pending: 'Signed up', approved: '🔒 Locked', rejected: 'Rejected', cancelled: 'Cancelled' };
+  const ST = { pending: 'Signed up', approved: '🔒 Locked', rejected: 'Rejected', cancelled: 'Cancelled', requested: '⏳ Requested' };
+  // Seat limit set by the first member who signed up (per week); full at the limit → others ask to join
+  const limitOf = id => (S.data.limits || []).find(l => l.slotId === id) || null;
+  const effCap = s => { const l = limitOf(s.slotId); return l ? Math.min(l.limit, s.capacity) : s.capacity; };
+  const canManage = id => {
+    if (isAdmin()) return true;
+    const l = limitOf(id), me = S.user.email;
+    if (l && l.setBy === me) return true;
+    const first = activeRegs(id).slice().sort((a, b) => (String(a.createdAt) < String(b.createdAt) ? -1 : 1))[0];
+    return !!first && first.email === me;
+  };
   const activeRegs = id => S.data.registrations.filter(r => r.slotId === id && (r.status === 'pending' || r.status === 'approved'));
   const myReg = id => S.data.registrations.find(r => r.slotId === id && r.email === S.user.email && r.status !== 'rejected');
   const smallSlotIds = () => S.data.slots.filter(s => s.type === 'small').map(s => s.slotId);
@@ -601,12 +611,12 @@
     const style = `top:${top + 2}px;height:${h - 4}px`;
     const drag = isAdmin() && !isPast(s) ? 'drag' : '';
     const rz = drag ? '<span class="rz" aria-hidden="true"></span>' : '';
-    const n = activeRegs(s.slotId).length, cap = s.capacity;
+    const n = activeRegs(s.slotId).length, cap = effCap(s), lim = limitOf(s.slotId);
     const lv = level(n, cap);
     const mine = myReg(s.slotId);
     return `<button class="slot ${lv} ${s.type === 'all' ? 'all' : ''} ${mine ? 'mine' : ''} ${past ? 'past' : ''} ${drag}" style="${style}" data-act="open" data-slot="${s.slotId}"
-        title="${esc(s.label)} · ${s.start}–${s.end} · ${n}/${cap} registered${n >= cap ? ' (full)' : ''}">
-      <span class="s-title">${esc(s.label)}${movedBadge(s)}${joinUrl(s.slotId) ? ' <span title="Teams meeting ready">🎥</span>' : ''}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : '✓'}</span>` : ''}</span>
+        title="${esc(s.label)} · ${s.start}–${s.end} · ${n}/${cap} registered${n >= cap ? ' (full)' : ''}${lim ? ' · limit ' + lim.limit + ' set by ' + esc(lim.setByName) : ''}">
+      <span class="s-title">${esc(s.label)}${movedBadge(s)}${joinUrl(s.slotId) ? ' <span title="Teams meeting ready">🎥</span>' : ''}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : mine.status === 'requested' ? '⏳' : '✓'}</span>` : ''}</span>
       <span class="s-meta"><span class="s-time">${s.start}–${s.end}</span>${n ? ` · <span class="s-count">👤 ${n}</span>` : ''}</span>${rz}
     </button>`;
   }
@@ -628,7 +638,8 @@
       </header>`;
     const regs = S.data.registrations.filter(r => r.slotId === s.slotId);
     const active = regs.filter(r => r.status === 'pending' || r.status === 'approved');
-    const n = active.length, cap = s.capacity, lv = level(n, cap);
+    const lim = limitOf(s.slotId), manage = canManage(s.slotId);
+    const n = active.length, cap = effCap(s), lv = level(n, cap);
     const mine = myReg(s.slotId);
     const locked = mine && effSt(mine) === 'approved' && !isAdmin();
     const canEdit = !past && weekOpen() && !locked;
@@ -638,7 +649,10 @@
         <div class="who-t"><b>${esc(r.name)}${r.email === S.user.email ? ' (you)' : ''}</b>
           ${r.topic ? `<span class="topic">“${esc(r.topic)}”</span>` : '<span class="muted small">No topic yet</span>'}</div>
         <span class="chip ${stCls(effSt(r))}">${ST[effSt(r)] || r.status}</span>
-        ${isAdmin() ? `<span class="acts">
+        ${r.status === 'requested' && manage && !past ? `<span class="acts">
+          <button class="btn xs ok" data-act="answer-req" data-accept="1" data-id="${r.id}">Accept</button>
+          <button class="btn xs danger" data-act="answer-req" data-id="${r.id}">Decline</button>
+        </span>` : isAdmin() ? `<span class="acts">
           ${effSt(r) !== 'approved' && r.status !== 'rejected' ? `<button class="btn xs ok" data-act="approve" data-id="${r.id}">Approve &amp; lock</button>` : ''}
           ${r.status !== 'rejected' ? `<button class="btn xs danger" data-act="reject" data-id="${r.id}">Reject</button>` : ''}
         </span>` : ''}
@@ -653,12 +667,22 @@
             <textarea id="topic" maxlength="200" rows="2" ${canEdit ? '' : 'disabled'} placeholder="e.g. ${esc(TOPIC_IDEAS[0])}">${esc(mine.topic)}</textarea></label>
           ${canEdit ? `<div class="row">
             <button class="btn primary" data-act="save-topic" data-id="${mine.id}">Save topic</button>
-            <button class="btn danger ghost" data-act="cancel-reg" data-id="${mine.id}">Cancel sign-up</button>
+            <button class="btn danger ghost" data-act="cancel-reg" data-id="${mine.id}">${mine.status === 'requested' ? 'Cancel request' : 'Cancel sign-up'}</button>
           </div>` : ''}
+          ${mine.status === 'requested' ? `<p class="muted small">⏳ You asked to join. ${lim ? esc(lim.setByName) + ' (who set the limit) or an admin will accept or decline your request.' : 'An admin will accept or decline your request.'}</p>` : ''}
           ${locked ? (weekLocked() ? '<p class="muted small">🔒 This week has started, so the schedule is locked – the topic and sign-up can no longer be changed.</p>' : '<p class="muted small">🔒 The admin has approved and locked this sign-up, so it can no longer be changed. Ask an admin if you really need to change it.</p>') : (mine.status === 'pending' && !past ? '<p class="muted small">You&rsquo;re signed up – no approval needed. You can change the topic or cancel until the admin locks the schedule.</p>' : '')}
         </div>`;
     } else if (!canEdit) {
       me = `<div class="me-box"><p class="muted">${past ? 'This session has already taken place.' : weekLocked() ? '🔒 This week has started – the schedule is locked.' : 'Registration for this week is not open yet.'}</p></div>`;
+    } else if (lim && n >= cap) {
+      me = `
+        <div class="me-box">
+          <h4>Ask to join</h4>
+          <p class="muted small">${esc(lim.setByName)} set a limit of ${lim.limit} for this session and it is full. Send a request – ${esc(lim.setByName)} or an admin can let you in.</p>
+          <label>Topic you want to discuss <span class="muted small">(optional)</span>
+            <textarea id="topic" maxlength="200" rows="2"></textarea></label>
+          <button class="btn primary block" data-act="register" data-slot="${s.slotId}">🙋 Ask to join</button>
+        </div>`;
     } else if (n >= cap) {
       me = `<div class="me-box"><p class="muted">This session is full (${cap} people). Please pick another green slot.</p></div>`;
     } else {
@@ -673,7 +697,12 @@
     }
 
     return wrapModal(`${head}
-      <div class="cap ${lv}"><div class="bar"><i style="width:${Math.min(100, n / cap * 100)}%"></i></div><b>${n}/${cap}</b> signed up</div>
+      <div class="cap ${lv}"><div class="bar"><i style="width:${Math.min(100, n / cap * 100)}%"></i></div><b>${n}/${cap}</b> signed up${lim ? ` · limit ${lim.limit} set by ${esc(lim.setByName)}` : ''}${regs.some(r => r.status === 'requested') ? ` · ${regs.filter(r => r.status === 'requested').length} asking to join` : ''}</div>
+      ${manage && !past && s.type !== 'all' && (lim || active.length) ? `<div class="limit-row small">
+        <label>Seat limit <input id="limit-n" type="number" min="1" max="${s.capacity}" value="${lim ? lim.limit : ''}" placeholder="${s.capacity}"></label>
+        <button class="btn xs" data-act="set-limit" data-slot="${s.slotId}">Set limit</button>
+        ${lim ? `<button class="btn xs ghost" data-act="set-limit" data-clear="1" data-slot="${s.slotId}">Remove limit</button>` : ''}
+        <span class="muted">${isAdmin() ? 'Limit the seats this week – others then have to ask to join.' : 'You signed up first, so you can limit how many join – others then have to ask.'}</span></div>` : ''}
       <h4>Members & topics</h4>
       <ul class="people">${people}</ul>
       ${addMemberBox(s, past, active)}
@@ -1371,6 +1400,12 @@
     register: el => mutate('register', { slotId: el.dataset.slot, topic: ($('#topic') || {}).value || '' }),
     'save-topic': el => mutate('updateTopic', { id: el.dataset.id, topic: ($('#topic') || {}).value || '' }),
     'cancel-reg': el => { if (confirm('Cancel your sign-up for this session?')) mutate('cancel', { id: el.dataset.id }); },
+    'set-limit': el => {
+      const v = el.dataset.clear ? 0 : Number(($('#limit-n') || {}).value || 0);
+      if (!el.dataset.clear && !(v >= 1)) return toast('Enter a number of seats', 'warn');
+      mutate('setLimit', { slotId: el.dataset.slot, limit: v });
+    },
+    'answer-req': el => mutate('answerRequest', { id: el.dataset.id, accept: !!el.dataset.accept }),
     approve: el => mutate('approve', { ids: [el.dataset.id] }),
     reject: el => { if (confirm('Reject this sign-up?')) mutate('reject', { ids: [el.dataset.id] }); },
     'add-member': el => {

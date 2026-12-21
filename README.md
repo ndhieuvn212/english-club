@@ -10,6 +10,7 @@ Dữ liệu lưu trong **Google Sheet** qua **Google Apps Script**.
 | Thành viên đăng nhập bằng **tên** (mật khẩu cũng là tên), chọn **≥ 2 buổi small group/tuần** | Tab Calendar, khung "My week" báo đạt/chưa đạt |
 | Mỗi khung giờ hiện **số người đã đăng ký** và đổi màu: xanh nhạt (trống) → xanh (ít) → vàng (gần đầy) → đỏ (đầy) | Lịch tuần |
 | Khi đăng ký: thêm **chủ đề muốn thảo luận** (tuỳ chọn, có gợi ý), sửa/huỷ được | Bấm vào khung giờ |
+| **Giới hạn số người do thành viên đặt**: người đăng ký đầu tiên của buổi (trong tuần đó) thấy ô **Seat limit** và đặt được số người tối đa (≤ sức chứa). Đủ giới hạn thì người sau bấm **🙋 Ask to join** (trạng thái ⏳ Requested, chưa chiếm chỗ, chưa nhận lời mời); người đặt giới hạn hoặc admin bấm **Accept** / **Decline**. Không đặt giới hạn thì đầy như cũ. Lưu ở sheet `SessionLimits` (tạo khi có người đặt lần đầu) | Bấm vào khung giờ |
 | Đăng ký có hiệu lực ngay, **không cần duyệt**. Admin **Approve & lock** (từng người, cả buổi, hoặc tất cả) để chốt lịch trước khi tuần bắt đầu – đã khoá thì thành viên không tự huỷ / sửa chủ đề được nữa. Tuần đang diễn ra **không tự khoá**: thành viên vẫn đăng ký, huỷ hay sửa chủ đề được cho tới khi buổi đó kết thúc | Tab Admin, hoặc ngay trong popup khung giờ |
 | Danh sách thành viên **chưa đủ 2 buổi** trong tuần | Tab Admin |
 | **Điểm danh**: tick tay, **Get from Teams** (tự lấy ai đã vào họp), hoặc nhập file CSV (vd. Attendance report tải từ Teams) | Tab Admin → Điểm danh |
@@ -52,7 +53,7 @@ Reset dữ liệu demo: mở DevTools console → `MockApi.reset(); location.rel
    | `Config` | `MIN_PER_WEEK` (2), `AUTO_LOCK_SEND` (yes), `ATTEND_MIN_MINUTES` (20), `REG_OPEN_WEEKS_AHEAD` (1) |
    | `Slots` | 10 buổi small group + 1 buổi All Members như lịch gốc. Sửa giờ / sức chứa (`capacity`) / tắt buổi (`active`) trực tiếp ở đây |
    | `Members` | `email, name, team, role (admin/member/tutor), active, teams, dob` – cột `teams` là Teams ID (vd. `hieu.nguyen`, tự thêm `@` + `TEAMS_EMAIL_DOMAIN`) hoặc email Teams đầy đủ, dùng để mời họp; để trống thì dùng `email`; `dob` (tuỳ chọn) là ngày sinh `yyyy-MM-dd`, lịch hiện 🎂 ở ngày đó, không có tên; để trống = không hiện – **thêm 14 thành viên vào đây**. Cột `name` dùng để đăng nhập (mật khẩu = tên), nên tên không được trùng. Sửa tên admin cho đúng người |
-   | `Registrations` | Mỗi lượt đăng ký: tuần, buổi, chủ đề, trạng thái `pending` (đã đăng ký, chưa khoá) / `approved` (đã khoá) / `rejected` / `cancelled` |
+   | `Registrations` | Mỗi lượt đăng ký: tuần, buổi, chủ đề, trạng thái `pending` (đã đăng ký, chưa khoá) / `approved` (đã khoá) / `requested` (xin vào buổi đã đủ giới hạn) / `rejected` / `cancelled` |
    | `Holidays` | Ngày lễ: `date` (`2027-01-01` hoặc `01/01/2027`), `name`. Sửa tay trực tiếp; lịch tô nền đỏ nhạt và hiện tên ngày lễ. Mỗi năm thêm lịch nghỉ mới vào đây |
    | `Visits` | Lượt dùng web, mỗi hàng một lượt: ai, ngày, giờ vào, giờ ra, số phút (chỉ tính khi trang đang mở và có thao tác trong 5 phút gần nhất; nghỉ 30 phút = lượt mới). Không hiển thị trên web |
    | `Attendance` | Điểm danh: số phút, có mặt, nguồn (`csv/manual/teams`) |

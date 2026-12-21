@@ -99,6 +99,7 @@ window.MockApi = (function () {
       slots: weekSlots(db, week).filter(s => !s.off),
       removedSlots: admin ? weekSlots(db, week).filter(s => s.off).map(s => Object.assign(s, { off: s.moved })) : [],
       registrations: regs,
+      limits: (db.limits || []).filter(l => l.weekStart === week && l.limit > 0).map(l => Object.assign({}, l)),
       attendance: db.attendance.filter(a => a.weekStart === week).map(a => Object.assign({}, a)),
       meetingLinks: Object.fromEntries((db.meetings || []).filter(m => m.weekStart === week && m.status !== 'failed' && m.status !== 'reset').map(m => [m.slotId, 'https://teams.microsoft.com/l/meetup-join/demo-' + m.slotId])),
       meetings: admin ? (db.meetings || []).filter(m => m.weekStart === week) : [],
@@ -195,6 +196,12 @@ window.MockApi = (function () {
       assertOpen(w, slot);
       const regs = active(db, w, slot.slotId);
       if (regs.some(r => r.email === u.email)) throw new Error('You have already signed up for this session');
+      if (db.registrations.some(r => r.weekStart === w && r.slotId === slot.slotId && r.status === 'requested' && r.email === u.email)) throw new Error('You have already asked to join this session');
+      const lim = (db.limits || []).find(l => l.weekStart === w && l.slotId === slot.slotId && l.limit > 0);
+      if (lim && regs.length >= Math.min(lim.limit, slot.capacity)) {
+        db.registrations.push({ id: uid(), weekStart: w, slotId: slot.slotId, email: u.email, name: u.name, topic: String(p.topic || '').trim().slice(0, 200), status: 'requested', createdAt: vnNow() });
+        return { week: weekData(db, w, u), warnings: [], message: 'Request sent – ' + lim.setByName + ' or an admin will accept it' };
+      }
       if (regs.length >= slot.capacity) throw new Error('This session is full');
       db.registrations.push({ id: uid(), weekStart: w, slotId: slot.slotId, email: u.email, name: u.name, topic: String(p.topic || '').trim().slice(0, 200), status: 'pending', createdAt: vnNow() });
       return { week: weekData(db, w, u), warnings: [], message: 'Signed up ✓' };
@@ -215,6 +222,20 @@ window.MockApi = (function () {
       if (u.role !== 'admin') assertOpen(r.weekStart, slotAt(db, r.weekStart, r.slotId));
       r.status = 'cancelled';
       return { week: weekData(db, r.weekStart, u), warnings: [], message: 'Sign-up cancelled' };
+    },
+    // giống setLimit / answerRequest trong Code.gs (demo: không kiểm tra quyền chi tiết)
+    setLimit(db, p, u) {
+      const w = mondayOf(p.weekStart);
+      db.limits = (db.limits || []).filter(l => !(l.weekStart === w && l.slotId === p.slotId));
+      const n = Math.floor(Number(p.limit) || 0);
+      if (n > 0) db.limits.push({ weekStart: w, slotId: p.slotId, limit: n, setBy: u.email, setByName: u.name });
+      return { week: weekData(db, w, u), warnings: [], message: n ? 'Limit set to ' + n : 'Limit removed' };
+    },
+    answerRequest(db, p, u) {
+      const r = db.registrations.find(x => x.id === p.id && x.status === 'requested');
+      if (!r) throw new Error('Request not found');
+      r.status = p.accept ? 'pending' : 'rejected';
+      return { week: weekData(db, r.weekStart, u), warnings: [], message: p.accept ? r.name + ' can join ✓' : 'Request declined' };
     },
     approve(db, p, u) { return setStatus(db, p, u, 'approved'); },
     reject(db, p, u) { return setStatus(db, p, u, 'rejected'); },

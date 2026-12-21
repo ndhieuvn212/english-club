@@ -104,6 +104,7 @@ textarea { resize: vertical; }
 .chip.approved { background: #dcf3e4; color: var(--low-ink); }
 .chip.pending { background: #fff1d6; color: var(--mid-ink); }
 .chip.rejected { background: #fde3e1; color: var(--full-ink); }
+.chip.requested { background: #ece8ff; color: #4b3aa8; }
 .chip.warn { background: #fff1d6; color: var(--mid-ink); }
 .chip.idea { border: 1px dashed #c7cdd8; background: #fff; cursor: pointer; font-weight: 500; }
 .chip.idea:hover { border-color: var(--brand); color: var(--brand); }
@@ -249,6 +250,9 @@ textarea { resize: vertical; }
 .people { list-style: none; margin: 0; padding: 0; }
 .people li { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line-2); }
 .people li.rejected { opacity: .55; }
+.people li.requested { background: #f7f5ff; }
+.limit-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 10px; }
+.limit-row input { width: 64px; margin-left: 4px; }
 .people .who-t { flex: 1; min-width: 0; }
 .people .who-t b { display: block; font-size: 14px; }
 .people .acts { display: flex; gap: 4px; }
