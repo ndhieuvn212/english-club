@@ -58,8 +58,8 @@ const DEFAULT_CONFIG = [
 ];
 
 /**
- * Lịch chuẩn (từ 21/12/2026): mỗi buổi 45 phút, nối tiếp nhau.
- * Thứ 2–6: 08:00–09:00 và 18:00–22:00; Thứ 7, Chủ nhật: 07:00–22:00. Buổi nào không vừa trọn 45 phút trong khung thì bỏ.
+ * Lịch chuẩn (từ 21/12/2026): mỗi buổi 45 phút, bắt đầu đúng giờ chẵn (:00), buổi sau bắt đầu ở giờ chẵn kế tiếp.
+ * Thứ 2–6: 08:00, 18:00, 19:00, 20:00, 21:00; Thứ 7, Chủ nhật: 07:00, 08:00 … 21:00 (buổi cuối 21:00–21:45).
  */
 const SESSION_MIN = 45;
 const SCHEDULE = {
@@ -73,7 +73,7 @@ function scheduleSlots_() {
   const hm = m => ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2);
   const out = [];
   DAYS.forEach(day => (SCHEDULE[day] || []).forEach(w => {
-    for (let m = toMin(w[0]); m + SESSION_MIN <= toMin(w[1]); m += SESSION_MIN) {
+    for (let m = toMin(w[0]); m + SESSION_MIN <= toMin(w[1]); m += 60) {
       out.push({ slotId: day + hm(m).replace(':', ''), label: 'Session ' + (out.length + 1), day, start: hm(m), end: hm(m + SESSION_MIN), type: 'small', capacity: 4, active: 'TRUE' });
     }
   }));
@@ -238,10 +238,11 @@ function autoConfigKeys_() {
  * - đổi tên "Weekly review" → "Self weekly review", "Monthly review" → "Self monthly review";
  * - các buổi "Session N" cũ dừng từ tuần SCHEDULE_FROM (buổi nào tuần đó đã có người đăng ký hoặc đã gửi lời mời thì vẫn giữ tuần đó, dừng từ tuần sau);
  * - thêm các buổi 45 phút mới từ tuần SCHEDULE_FROM (tuần sau nếu trùng giờ 1 buổi cũ còn giữ); bỏ buổi trùng giờ buổi có tên riêng (review, All Members).
+ * Lần 2 (v45h): buổi 45 phút lệch giờ (vd 18:45) của lần 1 dừng lại (tuần đầu đã có người đăng ký/đã gửi lời mời thì giữ tuần đó), thêm buổi đúng giờ chẵn còn thiếu.
  * Các tuần trước giữ nguyên lịch cũ (cột fromWeek / toWeek của sheet Slots).
  */
 const SCHEDULE_FROM = '2026-12-21';
-const SCHEDULE_VERSION = 'v45-' + SCHEDULE_FROM;
+const SCHEDULE_VERSION = 'v45h-' + SCHEDULE_FROM;
 
 function migrateSchedule_() {
   try {
@@ -259,6 +260,7 @@ function migrateSchedule_() {
       const regular = s => s.type !== 'all' && /^(session \d*)?$/i.test(String(s.label || '').trim());
       const log = { renamed: 0, stopped: 0, keptThisWeek: [], added: 0, skipped: [] };
       const named = [], kept = [];
+      const wanted = scheduleSlots_().map(n => n.slotId);
       rows_('Slots').filter(isActive_).forEach(b => {
         const label = String(b.label || '').trim();
         if (/^weekly review$/i.test(label)) { sh.getRange(b._row, col('label')).setValue('Self weekly review'); log.renamed++; }
@@ -266,7 +268,15 @@ function migrateSchedule_() {
         if (b.toWeek && String(b.toWeek) < W) return;
         const cur = effSlot_(b, W, ovs);
         if (!regular(b)) { if (!cur.off) named.push(cur); return; }
-        if (/^[A-Z]{3}\d{4}$/.test(String(b.slotId)) && String(b.fromWeek) >= W) return; // đã là buổi lịch mới
+        const grid = /^[A-Z]{3}\d{4}$/.test(String(b.slotId)) && String(b.fromWeek) >= W;
+        if (grid && wanted.indexOf(String(b.slotId)) >= 0) return; // vẫn có trong lịch mới
+        if (grid) { // buổi 45 phút lệch giờ của lần chuyển trước: bỏ; đã có người đăng ký tuần đầu thì giữ tuần đó
+          const first = String(b.fromWeek), busyG = !cur.off && (activeRegs_(first, b.slotId).length > 0 || sentMap_(first, {})[String(b.slotId)]);
+          sh.getRange(b._row, col('toWeek')).setValue(busyG ? first : addDays_(first, -7));
+          if (busyG && first === W) { kept.push(cur); log.keptThisWeek.push(cur.day + ' ' + cur.start); }
+          log.stopped++; return;
+        }
+        if (String(b.toWeek) === W) { kept.push(cur); return; } // buổi cũ đã giữ tuần này ở lần chuyển trước
         const busy = !cur.off && (activeRegs_(W, b.slotId).length > 0 || sent[String(b.slotId)]);
         if (busy) { kept.push(cur); log.keptThisWeek.push(cur.day + ' ' + cur.start); }
         sh.getRange(b._row, col('toWeek')).setValue(busy ? W : prev);
