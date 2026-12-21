@@ -44,7 +44,7 @@ const DEFAULT_CONFIG = [
   ['ADMIN_PASSWORD', '', 'Mật khẩu riêng cho tài khoản admin/tutor (thành viên vẫn đăng nhập bằng tên). Để trống = admin đăng nhập bằng tên như mọi người'],
   ['ATTEND_FLOW_URL', '', 'URL của flow Power Automate "English Club – Get attendance" (đọc danh sách người đã vào họp từ Teams). Để trống = tắt nút "Get from Teams"'],
   ['MESSAGE_FLOW_URL', '', 'URL của flow Power Automate "English Club – Send message" (gửi góp ý vào chat Teams của từng người). Để trống = tắt nút gửi Teams'],
-  ['UPDATE_MEETING_FLOW_URL', '', 'URL của flow Power Automate "English Club – Update meeting" (thêm người vào cuộc họp Teams đã gửi khi tutor thêm người vào buổi). Để trống = tắt'],
+  ['UPDATE_MEETING_FLOW_URL', '', 'URL của flow Power Automate "English Club – Update meeting" (cập nhật người dự trong cuộc họp Teams đã gửi: tutor thêm người / Reject, và đăng ký / huỷ khi SYNC_ON_SIGNUP = yes). Để trống = tắt'],
   ['AUTO_REPORTS', 'false', 'Tự động sau buổi học (điểm danh, session report, góp ý): false = tắt, draft = chỉ lưu nháp, true = công bố và gửi Teams cho từng người sau 1 tiếng'],
   ['TRANSCRIPT_FLOW_URL', '', 'URL của flow Power Automate "English Club – Get transcript" (đọc transcript từ OneDrive). Cần cho AUTO_REPORTS'],
   ['CLAUDE_TASK_URL', '', 'Fire URL của tác vụ cloud "English Club report" (claude.ai/code/routines → Edit → Trigger → API). Cần cho AUTO_REPORTS và nút Process'],
@@ -53,7 +53,7 @@ const DEFAULT_CONFIG = [
   ['SEND_BEFORE', 'no', 'yes = buổi nào chưa gửi lời mời Teams thì tự gửi trước giờ học SEND_BEFORE_HOURS tiếng, chỉ cho người đã đăng ký (không ai đăng ký thì thôi), và khoá các sign-up của buổi đó. Kiểm tra mỗi 15 phút'],
   ['SEND_BEFORE_HOURS', '1', 'Gửi lời mời trước giờ học bao nhiêu tiếng khi SEND_BEFORE = yes (vd. 1, 2, 0.5)'],
   ['TEAMS_CHANNEL_URL', '', 'Link Teams channel của club (Teams → channel → … → Get link to channel). Có link thì trang web hiện "📢 Club updates" cho mọi người sau khi đăng nhập. Để trống = ẩn'],
-  ['SYNC_ON_SIGNUP', 'no', 'yes = khi thành viên tự đăng ký / huỷ một buổi đã gửi lời mời Teams thì cập nhật lời mời ngay (flow Update meeting). no = không cập nhật. Tutor thêm người vào buổi thì luôn cập nhật'],
+  ['SYNC_ON_SIGNUP', 'no', 'yes = khi thành viên tự đăng ký / huỷ một buổi đã gửi lời mời Teams thì cập nhật lời mời ngay (flow Update meeting). no = không cập nhật. Tutor thêm người vào buổi / Reject thì luôn cập nhật'],
   ['AUTO_LOCK_SEND', 'yes', 'yes = 00:00 thứ Hai tự khoá lịch tuần đó, 00:05 tự gửi lời mời Teams cho người đã đăng ký (buổi không ai đăng ký thì không gửi). no = không tự khoá, không tự gửi: admin khoá (Approve & lock) và gửi (🤖 Send) bằng tay'],
 ];
 
@@ -1422,13 +1422,15 @@ function weekDataNow_(weekStart, user) {
 }
 
 function setStatus_(p, user, status) {
-  const changed = [];
+  const changed = [], resync = {};
   const res = withLock_(() => {
     const ids = p.ids || [];
     rows_('Registrations').forEach(r => {
       if (ids.indexOf(r.id) < 0 || r.status === 'cancelled' || r.status === status) return;
       const patch = { status, updatedAt: stamp_() };
       if (status === 'approved') { patch.approvedBy = user.email; patch.approvedAt = stamp_(); }
+      // Reject (hoặc duyệt lại 1 sign-up đã reject) đổi danh sách người dự → cập nhật lời mời Teams đã gửi
+      if (status === 'rejected' || r.status === 'rejected') resync[r.weekStart + '|' + r.slotId] = true;
       update_('Registrations', r, patch);
       const slot = slotAt_(r.weekStart, r.slotId);
       changed.push([r.name, slot ? slotText_(r.weekStart, slot) : r.slotId]);
@@ -1436,6 +1438,15 @@ function setStatus_(p, user, status) {
     const verb = status === 'approved' ? 'Approved' : 'Rejected';
     return { week: weekData_(p.weekStart, user), warnings: [], message: verb + ' ' + ids.length + ' sign-up(s)' };
   });
+  // Ngoài lock, như Add to session: luôn cập nhật (không phụ thuộc SYNC_ON_SIGNUP); buổi chưa gửi lời mời / đã bắt đầu thì bỏ qua
+  const notes = [];
+  Object.keys(resync).forEach(k => {
+    const parts = k.split('|');
+    let sync = '';
+    try { sync = syncMeeting_(parts[0], parts[1], user); } catch (e) { sync = 'updating the Teams invite failed (' + String(e.message || e).slice(0, 100) + ')'; }
+    if (sync && notes.indexOf(sync) < 0) notes.push(sync);
+  });
+  if (notes.length) { res.message += ' · ' + notes.join(' · '); res.week = weekData_(p.weekStart, user); }
   if (changed.length) {
     const approved = status === 'approved';
     notifyTeams_(approved ? 'approve' : 'reject',

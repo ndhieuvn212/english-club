@@ -175,7 +175,7 @@ Tab **Admin → Weekly report** → chọn 1 ngày trong tuần → **Generate r
 
 ### Tutor thêm người vào buổi đã khoá
 
-Mở 1 buổi chưa diễn ra trên lịch (tutor/admin) → ô **➕ Add a member…** → chọn người → **Add & lock**. Làm được cả khi tuần đã khoá; đăng ký được khoá luôn, vượt số chỗ vẫn thêm được (có báo). Muốn bỏ 1 người khỏi buổi đã khoá: nút **Reject** cạnh tên (không đụng tới cuộc họp Teams – xoá họ trong Outlook/Teams nếu cần).
+Mở 1 buổi chưa diễn ra trên lịch (tutor/admin) → ô **➕ Add a member…** → chọn người → **Add & lock**. Làm được cả khi tuần đã khoá; đăng ký được khoá luôn, vượt số chỗ vẫn thêm được (có báo). Muốn bỏ 1 người khỏi buổi đã khoá: nút **Reject** cạnh tên. Nếu lời mời Teams của buổi đã gửi và buổi chưa bắt đầu thì lời mời được cập nhật luôn (flow Update meeting): người bị reject bị gỡ khỏi cuộc họp.
 
 - Buổi **chưa gửi** lời mời: người mới được mời trong lần gửi tiếp theo (00:05 thứ Hai hoặc bấm 🤖 Send).
 - Buổi **đã gửi** lời mời: backend gọi flow *English Club – Update meeting* để thêm người đó vào **cuộc họp có sẵn** (cùng link; Outlook gửi lời mời cho người mới và bản "updated" cho người cũ). Mỗi lần cập nhật là 1 dòng `updated` / `update failed` trong sheet `Meetings`.
