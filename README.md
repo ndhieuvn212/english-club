@@ -10,7 +10,7 @@ Dữ liệu lưu trong **Google Sheet** qua **Google Apps Script**.
 | Thành viên đăng nhập bằng **tên** (mật khẩu cũng là tên), chọn **≥ 2 buổi small group/tuần** | Tab Calendar, khung "My week" báo đạt/chưa đạt |
 | Mỗi khung giờ hiện **số người đã đăng ký** và đổi màu: xanh nhạt (trống) → xanh (ít) → vàng (gần đầy) → đỏ (đầy) | Lịch tuần |
 | Khi đăng ký: thêm **chủ đề muốn thảo luận** (tuỳ chọn, có gợi ý), sửa/huỷ được | Bấm vào khung giờ |
-| Đăng ký có hiệu lực ngay, **không cần duyệt**. Admin **Approve & lock** (từng người, cả buổi, hoặc tất cả) để chốt lịch trước khi tuần bắt đầu – đã khoá thì thành viên không tự huỷ / sửa chủ đề được nữa. **Từ 00:00 thứ Hai, cả tuần tự khoá** (kể cả tuần đã qua): không đăng ký, huỷ hay sửa chủ đề được nữa | Tab Admin, hoặc ngay trong popup khung giờ |
+| Đăng ký có hiệu lực ngay, **không cần duyệt**. Admin **Approve & lock** (từng người, cả buổi, hoặc tất cả) để chốt lịch trước khi tuần bắt đầu – đã khoá thì thành viên không tự huỷ / sửa chủ đề được nữa. Tuần đang diễn ra **không tự khoá**: thành viên vẫn đăng ký, huỷ hay sửa chủ đề được cho tới khi buổi đó kết thúc | Tab Admin, hoặc ngay trong popup khung giờ |
 | Danh sách thành viên **chưa đủ 2 buổi** trong tuần | Tab Admin |
 | **Điểm danh**: tick tay, **Get from Teams** (tự lấy ai đã vào họp), hoặc nhập file CSV (vd. Attendance report tải từ Teams) | Tab Admin → Điểm danh |
 | **Đánh giá cuối tháng**: số buổi đăng ký / được duyệt / có mặt, % chuyên cần, số tuần đạt ≥ 2 buổi, điểm 1–5 + nhận xét của admin → lưu vào sheet `MonthlyReview`, xuất CSV | Tab Admin → Đánh giá cuối tháng |
@@ -145,7 +145,7 @@ Trang sẽ có ở `https://<org>.github.io/<repo>/`.
 3. Sau mỗi buổi: admin tick điểm danh hoặc nhập file CSV.
 4. **Cuối tháng**: tab Admin → Đánh giá cuối tháng → **Tạo báo cáo** → chấm điểm + nhận xét → **Lưu đánh giá** / **Xuất CSV**.
 
-Đăng ký không tự khoá ngay. Tuần tự khoá lúc 00:00 thứ Hai khi `AUTO_LOCK_SEND = yes`; khi `no` thì admin khoá bằng nút Approve & lock.
+Đăng ký không tự khoá, tuần cũng không tự khoá: mỗi buổi mở đăng ký / huỷ tới giờ kết thúc của buổi đó. Muốn chốt thì admin bấm Approve & lock. `AUTO_LOCK_SEND = yes` chỉ còn tự gửi lời mời lúc 00:05 thứ Hai.
 
 ## Bảo mật – lưu ý
 
@@ -170,12 +170,12 @@ Tab **Admin → Weekly report** → chọn 1 ngày trong tuần → **Generate r
    Subject `triggerBody()?['subject']`, Body `triggerBody()?['content']`, Start `triggerBody()?['start']`, End `triggerBody()?['end']` (dùng **fx**), Time zone UTC+07 (Bangkok/Hanoi, hoặc *SE Asia Standard Time*), Calendar id `Calendar`, Advanced → Required attendees `triggerBody()?['attendees']` → **Save** → copy URL của trigger.
 2. Sheet `Config`: dán URL vào `MEETING_FLOW_URL`. Nếu flow dùng múi giờ UTC thì đặt `MEETING_TIMES = utc`.
 3. Tab **Admin → 📅 Teams meetings**: **🤖 Send N invite(s)** (cả tuần) hoặc **🤖 Send invite** từng buổi. Mỗi lần gửi (kể cả gửi lại / lỗi) là 1 dòng trong sheet `Meetings`: gửi lúc nào, ai gửi, gửi cho những email nào, kết quả. Xem trên web ở **📜 Send history** (tab Admin và trong cửa sổ từng buổi). Buổi đã gửi thì không gửi lại, trừ khi bấm **Send again**. Muốn gửi lại từ đầu (vd. sau khi sửa flow): bấm **↺ Reset** ở buổi đó hoặc **↺ Reset week** – chỉ đánh dấu "chưa gửi", không xoá lịch sử và không huỷ gì trong Teams.
-4. Tự gửi lúc 00:05 thứ Hai (ngay sau khi tuần tự khoá lúc 00:00): chạy hàm `setupMeetingTrigger` 1 lần trong Apps Script và đặt `AUTO_SEND_MEETINGS = true` (hoặc gọi API `setupAutoMeetings` bằng tài khoản Tutor – làm cả hai việc). **Đang bật từ 15/12/2026.** Buổi nào đã gửi rồi thì không gửi lại.
+4. Tự gửi lúc 00:05 thứ Hai: chạy hàm `setupMeetingTrigger` 1 lần trong Apps Script và đặt `AUTO_SEND_MEETINGS = true` (hoặc gọi API `setupAutoMeetings` bằng tài khoản Tutor – làm cả hai việc). **Đang bật từ 15/12/2026.** Buổi nào đã gửi rồi thì không gửi lại.
 5. Link **🎥 Join** trên web: trong flow, sau bước *Create a Teams meeting* (bên trong For each) thêm **Google Sheets → Insert row** vào sheet này, tab `Meetings`: `weekStart` = `items('For_each')?['weekStart']`, `slotId` = `items('For_each')?['slotId']`, `status` = `link`, `note` = `body('Create_a_Teams_meeting')?['onlineMeeting']?['joinUrl']`. Web hiện nút **🎥 Join Teams meeting** cho mọi người trong cửa sổ buổi học (và 🎥 trên lịch).
 
 ### Tutor thêm người vào buổi đã khoá
 
-Mở 1 buổi chưa diễn ra trên lịch (tutor/admin) → ô **➕ Add a member…** → chọn người → **Add & lock**. Làm được cả khi tuần đã khoá; đăng ký được khoá luôn, vượt số chỗ vẫn thêm được (có báo). Muốn bỏ 1 người khỏi buổi đã khoá: nút **Reject** cạnh tên. Nếu lời mời Teams của buổi đã gửi và buổi chưa bắt đầu thì lời mời được cập nhật luôn (flow Update meeting): người bị reject bị gỡ khỏi cuộc họp.
+Mở 1 buổi chưa diễn ra trên lịch (tutor/admin) → ô **➕ Add a member…** → chọn người → **Add & lock**. Làm được cả khi buổi đã khoá; đăng ký được khoá luôn, vượt số chỗ vẫn thêm được (có báo). Muốn bỏ 1 người khỏi buổi đã khoá: nút **Reject** cạnh tên. Nếu lời mời Teams của buổi đã gửi và buổi chưa kết thúc thì lời mời được cập nhật luôn (flow Update meeting): người bị reject bị gỡ khỏi cuộc họp.
 
 - Buổi **chưa gửi** lời mời: người mới được mời trong lần gửi tiếp theo (00:05 thứ Hai hoặc bấm 🤖 Send).
 - Buổi **đã gửi** lời mời: backend gọi flow *English Club – Update meeting* để thêm người đó vào **cuộc họp có sẵn** (cùng link; Outlook gửi lời mời cho người mới và bản "updated" cho người cũ). Mỗi lần cập nhật là 1 dòng `updated` / `update failed` trong sheet `Meetings`.

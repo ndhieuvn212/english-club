@@ -162,25 +162,22 @@
   const nowStr = () => (S.data && S.data.now) || vnNow();
   const slotById = id => S.data.slots.find(s => s.slotId === id);
   const slotDate = s => addDays(S.data.weekStart, DAYS.indexOf(s.day));
-  const isPast = s => slotDate(s) + 'T' + s.start <= nowStr();
+  const isPast = s => slotDate(s) + 'T' + s.start <= nowStr(); // started
+  const isEnded = s => slotDate(s) + 'T' + s.end <= nowStr(); // members can sign up / cancel until the session ends
   const stCls = st => (st === 'approved' ? 'locked' : st); // locked (blue) must not look like attended (green)
   const ST = { pending: 'Signed up', approved: '🔒 Locked', rejected: 'Rejected', cancelled: 'Cancelled' };
   const activeRegs = id => S.data.registrations.filter(r => r.slotId === id && (r.status === 'pending' || r.status === 'approved'));
   const myReg = id => S.data.registrations.find(r => r.slotId === id && r.email === S.user.email && r.status !== 'rejected');
   const smallSlotIds = () => S.data.slots.filter(s => s.type === 'small').map(s => s.slotId);
 
-  // A week locks automatically at 00:00 on its Monday (VN time): no more sign-ups, cancels or topic changes by members.
-  function weekStarted() {
-    return S.data.weekStart <= mondayOf(nowStr().slice(0, 10));
-  }
   function weekOpen() {
     const cur = mondayOf(nowStr().slice(0, 10));
     const max = addDays(cur, 7 * (S.data.config.REG_OPEN_WEEKS_AHEAD || 1));
     return (S.data.weekStart > cur || !weekLocked()) && S.data.weekStart <= max;
   }
-  // Config AUTO_LOCK_SEND = no: the week does not lock by itself – the admin locks sign-ups by hand
+  // The week in progress is not locked: each session stays open until it ends (sign-ups the admin locked stay locked)
   function weekLocked() {
-    return weekStarted() && S.data.config.AUTO_LOCK_SEND !== false;
+    return false;
   }
   // Status as members see it: once the week is locked, every sign-up is locked
   const effSt = r => (r.status === 'pending' && weekLocked() ? 'approved' : r.status);
@@ -399,7 +396,7 @@
     const cur = mondayOf(nowStr().slice(0, 10));
     let status;
     if (ws < cur) status = '<span class="pill past">🔒 Past week</span>';
-    else if (ws === cur) status = '<span class="pill closed">🔒 Locked – week in progress</span>';
+    else if (ws === cur) status = '<span class="pill open">Registration open – until each session ends</span>';
     else if (!weekOpen()) status = '<span class="pill closed">Registration not open yet</span>';
     else status = '<span class="pill open">Registration open</span>';
     return `
@@ -523,7 +520,7 @@
   }
 
   function agendaSlot(s) {
-    const past = isPast(s);
+    const past = isEnded(s);
     const n = activeRegs(s.slotId).length, cap = s.capacity;
     const mine = myReg(s.slotId);
     const dots = cap <= 8 ? Array.from({ length: cap }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('') : '';
@@ -600,9 +597,9 @@
   function slotBlock(s, H0) {
     const top = (toMin(s.start) - H0 * 60) / 60 * ROW;
     const h = (toMin(s.end) - toMin(s.start)) / 60 * ROW;
-    const past = isPast(s);
+    const past = isEnded(s);
     const style = `top:${top + 2}px;height:${h - 4}px`;
-    const drag = isAdmin() && !past ? 'drag' : '';
+    const drag = isAdmin() && !isPast(s) ? 'drag' : '';
     const rz = drag ? '<span class="rz" aria-hidden="true"></span>' : '';
     const n = activeRegs(s.slotId).length, cap = s.capacity;
     const lv = level(n, cap);
@@ -619,7 +616,7 @@
     const s = slotById(S.modal);
     if (!s) return '';
     const date = slotDate(s);
-    const past = isPast(s);
+    const past = isEnded(s);
     const head = `
       <header>
         <div>

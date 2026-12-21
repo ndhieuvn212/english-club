@@ -54,7 +54,7 @@ const DEFAULT_CONFIG = [
   ['SEND_BEFORE_HOURS', '1', 'Gửi lời mời trước giờ học bao nhiêu tiếng khi SEND_BEFORE = yes (vd. 1, 2, 0.5)'],
   ['TEAMS_CHANNEL_URL', '', 'Link Teams channel của club (Teams → channel → … → Get link to channel). Có link thì trang web hiện "📢 Club updates" cho mọi người sau khi đăng nhập. Để trống = ẩn'],
   ['SYNC_ON_SIGNUP', 'no', 'yes = khi thành viên tự đăng ký / huỷ một buổi đã gửi lời mời Teams thì cập nhật lời mời ngay (flow Update meeting). no = không cập nhật. Tutor thêm người vào buổi / Reject thì luôn cập nhật'],
-  ['AUTO_LOCK_SEND', 'yes', 'yes = 00:00 thứ Hai tự khoá lịch tuần đó, 00:05 tự gửi lời mời Teams cho người đã đăng ký (buổi không ai đăng ký thì không gửi). no = không tự khoá, không tự gửi: admin khoá (Approve & lock) và gửi (🤖 Send) bằng tay'],
+  ['AUTO_LOCK_SEND', 'yes', 'yes = 00:05 thứ Hai tự gửi lời mời Teams cho người đã đăng ký (buổi không ai đăng ký thì không gửi). no = admin gửi (🤖 Send) bằng tay. Tuần đang diễn ra không bị khoá: thành viên đăng ký / huỷ được tới khi buổi kết thúc; admin khoá tay bằng Approve & lock'],
 ];
 
 /**
@@ -460,7 +460,7 @@ const ACTIONS = {
       const week = validWeek_(p.weekStart, true);
       const slot = slotAt_(week, p.slotId);
       if (!slot || !isActive_(slot) || slot.off) throw new Error('Session not found');
-      if (slotDate_(week, String(slot.day).toUpperCase()) + 'T' + hhmm_(slot.start) <= nowVN_()) throw new Error('This session has already started or ended');
+      if (slotEnded_(week, slot)) throw new Error('This session has already ended');
       const m = member_(p.email);
       if (!m || !isActive_(m)) throw new Error('Member not found');
       const regs = activeRegs_(week, slot.slotId);
@@ -1071,7 +1071,7 @@ function syncMeeting_(week, slotId, user) {
   if (!sent[slotId]) return '';
   const d = weekData_(week, Object.assign({}, user, { role: 'admin' }));
   const s = d.slots.find(x => x.slotId === slotId);
-  if (!s || slotDate_(week, s.day) + 'T' + s.start <= nowVN_()) return '';
+  if (!s || slotDate_(week, s.day) + 'T' + s.end <= nowVN_()) return ''; // tới khi buổi kết thúc
   const cfg = cfg_();
   const url = String(cfg.UPDATE_MEETING_FLOW_URL || '').trim();
   if (!url) { ensureConfigKeys_(); return 'the Teams invite was NOT updated (UPDATE_MEETING_FLOW_URL is empty in Config)'; }
@@ -1775,27 +1775,26 @@ function validWeek_(weekStart, allowAny) {
   return week;
 }
 
-/** Config.AUTO_LOCK_SEND: yes (mặc định) = tự khoá tuần lúc 00:00 thứ Hai và tự gửi lời mời; no = admin làm bằng tay. */
+/** Config.AUTO_LOCK_SEND: yes (mặc định) = tự gửi lời mời lúc 00:05 thứ Hai; no = admin gửi bằng tay. (Không còn tự khoá tuần.) */
 function autoLockSend_(cfg) {
   return ['no', 'n', 'false', '0', 'off', 'không', 'khong'].indexOf(lc_((cfg || cfg_()).AUTO_LOCK_SEND)) < 0;
 }
 
-/** Tuần đã khoá với thành viên: tuần đã bắt đầu và AUTO_LOCK_SEND = yes. Khi = no, sign-up nào admin đã Approve & lock thì vẫn khoá riêng. */
-function weekLocked_(week) {
-  return week <= mondayOf_(todayVN_()) && autoLockSend_();
+/** Buổi đã kết thúc chưa (ngày + giờ kết thúc, giờ VN). */
+function slotEnded_(week, slot) {
+  return slotDate_(week, String(slot.day).toUpperCase()) + 'T' + hhmm_(slot.end) <= nowVN_();
 }
 
+/** Thành viên đăng ký / huỷ được tới khi buổi kết thúc – tuần đang diễn ra không bị khoá. Sign-up admin đã Approve & lock thì vẫn khoá riêng. */
 function assertOpen_(week, slot) {
   if (!slot) throw new Error('Session not found');
-  if (slotDate_(week, String(slot.day).toUpperCase()) + 'T' + hhmm_(slot.start) <= nowVN_()) throw new Error('This session has already started or ended');
-  if (weekLocked_(week)) throw new Error('This week has started – the schedule is locked');
+  if (slotEnded_(week, slot)) throw new Error('This session has already ended');
 }
 
 function assertOwner_(r, user) {
   if (!r) throw new Error('Sign-up not found');
   if (lc_(r.email) !== lc_(user.email) && user.role !== 'admin') throw new Error('Not allowed');
   if (r.status === 'approved' && user.role !== 'admin') throw new Error('This sign-up is approved and locked – ask an admin to change it');
-  if (user.role !== 'admin' && weekLocked_(r.weekStart)) throw new Error('This week has started – the schedule is locked');
 }
 
 function cleanTopic_(t) {
