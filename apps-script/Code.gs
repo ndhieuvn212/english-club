@@ -14,7 +14,7 @@ const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 
 const SHEETS = {
   Config: ['key', 'value', 'note'],
-  Slots: ['slotId', 'label', 'day', 'start', 'end', 'type', 'capacity', 'active'],
+  Slots: ['slotId', 'label', 'day', 'start', 'end', 'type', 'capacity', 'active', 'fromWeek', 'toWeek'],
   Members: ['email', 'name', 'team', 'role', 'active', 'teams', 'dob', 'reports'],
   Registrations: ['id', 'weekStart', 'slotId', 'email', 'name', 'topic', 'status', 'createdAt', 'updatedAt', 'approvedBy', 'approvedAt'],
   Attendance: ['weekStart', 'slotId', 'date', 'email', 'name', 'minutes', 'present', 'source', 'updatedAt'],
@@ -33,7 +33,7 @@ const SHEETS = {
 
 const DEFAULT_CONFIG = [
   ['MIN_PER_WEEK', '2', 'Số buổi small group tối thiểu mỗi thành viên cần chọn mỗi tuần'],
-  ['MAX_PER_SESSION', '4', 'Số người tối đa trong mỗi buổi small group thường (Session 1, 2, …). Để trống = dùng cột capacity của sheet Slots. Buổi có tên riêng (Weekly review, All Members) luôn dùng capacity của Slots'],
+  ['MAX_PER_SESSION', '4', 'Số người tối đa trong mỗi buổi small group thường (Session 1, 2, …). Để trống = dùng cột capacity của sheet Slots. Buổi có tên riêng (Self weekly review, All Members) luôn dùng capacity của Slots'],
   ['ATTEND_MIN_MINUTES', '20', 'Số phút tối thiểu (từ file CSV điểm danh) để tính là có mặt'],
   ['REG_OPEN_WEEKS_AHEAD', '1', 'Được đăng ký trước tối đa bao nhiêu tuần'],
   ['TEAMS_WEBHOOK_URL', '', 'URL webhook của Teams Workflows ("Post to a channel when a webhook request is received"). Để trống = không gửi'],
@@ -57,19 +57,31 @@ const DEFAULT_CONFIG = [
   ['AUTO_LOCK_SEND', 'yes', 'yes = 00:00 thứ Hai tự khoá lịch tuần đó, 00:05 tự gửi lời mời Teams cho người đã đăng ký (buổi không ai đăng ký thì không gửi). no = không tự khoá, không tự gửi: admin khoá (Approve & lock) và gửi (🤖 Send) bằng tay'],
 ];
 
-const DEFAULT_SLOTS = [
-  ['S2', 'Session 1', 'MON', '20:00', '21:00', 'small', 4, 'TRUE'],
-  ['S11', 'Session 2', 'TUE', '08:00', '09:00', 'small', 4, 'TRUE'],
-  ['S3', 'Session 3', 'TUE', '20:00', '21:00', 'small', 4, 'TRUE'],
-  ['S4', 'Session 4', 'WED', '08:00', '09:00', 'small', 4, 'TRUE'],
-  ['S12', 'Session 5', 'WED', '20:00', '21:00', 'small', 4, 'TRUE'],
-  ['S5', 'Session 6', 'THU', '20:00', '21:00', 'small', 4, 'TRUE'],
-  ['S6', 'Session 7', 'FRI', '08:00', '09:00', 'small', 4, 'TRUE'],
-  ['S8', 'Session 8', 'SAT', '10:00', '11:00', 'small', 4, 'TRUE'],
-  ['S9', 'Session 9', 'SAT', '20:00', '21:00', 'small', 4, 'TRUE'],
-  ['S10', 'Session 10', 'SUN', '20:00', '21:00', 'small', 4, 'TRUE'],
-  ['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE'],
-];
+/**
+ * Lịch chuẩn (từ 21/12/2026): mỗi buổi 45 phút, nối tiếp nhau.
+ * Thứ 2–6: 08:00–09:00 và 18:00–22:00; Thứ 7, Chủ nhật: 07:00–22:00. Buổi nào không vừa trọn 45 phút trong khung thì bỏ.
+ */
+const SESSION_MIN = 45;
+const SCHEDULE = {
+  MON: [['08:00', '09:00'], ['18:00', '22:00']], TUE: [['08:00', '09:00'], ['18:00', '22:00']],
+  WED: [['08:00', '09:00'], ['18:00', '22:00']], THU: [['08:00', '09:00'], ['18:00', '22:00']],
+  FRI: [['08:00', '09:00'], ['18:00', '22:00']], SAT: [['07:00', '22:00']], SUN: [['07:00', '22:00']],
+};
+
+function scheduleSlots_() {
+  const toMin = t => { const p = t.split(':').map(Number); return p[0] * 60 + p[1]; };
+  const hm = m => ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2);
+  const out = [];
+  DAYS.forEach(day => (SCHEDULE[day] || []).forEach(w => {
+    for (let m = toMin(w[0]); m + SESSION_MIN <= toMin(w[1]); m += SESSION_MIN) {
+      out.push({ slotId: day + hm(m).replace(':', ''), label: 'Session ' + (out.length + 1), day, start: hm(m), end: hm(m + SESSION_MIN), type: 'small', capacity: 4, active: 'TRUE' });
+    }
+  }));
+  return out;
+}
+
+const DEFAULT_SLOTS = scheduleSlots_().map(o => SHEETS.Slots.map(h => (o[h] === undefined ? '' : o[h])))
+  .concat([['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE', '', '']]);
 
 // Mỗi sheet đọc 1 lần cho cả yêu cầu. Chỉ gồm hành động chỉ đọc, hoặc chỉ ghi bằng append_/update_/deleteRows_ bên trong withLock_.
 const READ_ACTIONS = ['getWeek', 'login', 'myFeedback', 'progressData', 'register', 'updateTopic', 'cancel', 'approve', 'reject'];
@@ -195,7 +207,8 @@ function monthlyReviewJob() {
 
 function doGet() {
   autoConfigKeys_();
-  return json_({ ok: true, data: { service: 'english-club', time: nowVN_() } });
+  migrateSchedule_();
+  return json_({ ok: true, data: { service: 'english-club', time: nowVN_(), schedule: PropertiesService.getScriptProperties().getProperty('SCHEDULE_LOG') || '' } });
 }
 
 /**
@@ -220,12 +233,73 @@ function autoConfigKeys_() {
   }
 }
 
+/**
+ * Đổi sang lịch 45 phút (SCHEDULE) 1 lần, chạy tự động ở request đầu tiên sau khi deploy:
+ * - đổi tên "Weekly review" → "Self weekly review", "Monthly review" → "Self monthly review";
+ * - các buổi "Session N" cũ dừng từ tuần SCHEDULE_FROM (buổi nào tuần đó đã có người đăng ký hoặc đã gửi lời mời thì vẫn giữ tuần đó, dừng từ tuần sau);
+ * - thêm các buổi 45 phút mới từ tuần SCHEDULE_FROM (tuần sau nếu trùng giờ 1 buổi cũ còn giữ); bỏ buổi trùng giờ buổi có tên riêng (review, All Members).
+ * Các tuần trước giữ nguyên lịch cũ (cột fromWeek / toWeek của sheet Slots).
+ */
+const SCHEDULE_FROM = '2026-12-21';
+const SCHEDULE_VERSION = 'v45-' + SCHEDULE_FROM;
+
+function migrateSchedule_() {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    if (props.getProperty('SCHEDULE_VERSION') === SCHEDULE_VERSION) return;
+    withLock_(() => {
+      if (props.getProperty('SCHEDULE_VERSION') === SCHEDULE_VERSION) return;
+      ensureHeaders_('Slots');
+      const sh = sheet_('Slots'), head = SHEETS.Slots;
+      const col = h => head.indexOf(h) + 1;
+      const W = SCHEDULE_FROM, prev = addDays_(W, -7), next = addDays_(W, 7);
+      const ovs = overrides_(), sent = sentMap_(W, {});
+      const toMin = t => { const p = hhmm_(t).split(':').map(Number); return p[0] * 60 + p[1]; };
+      const overlaps = (a, b) => a.day === b.day && toMin(a.start) < toMin(b.end) && toMin(b.start) < toMin(a.end);
+      const regular = s => s.type !== 'all' && /^(session \d*)?$/i.test(String(s.label || '').trim());
+      const log = { renamed: 0, stopped: 0, keptThisWeek: [], added: 0, skipped: [] };
+      const named = [], kept = [];
+      rows_('Slots').filter(isActive_).forEach(b => {
+        const label = String(b.label || '').trim();
+        if (/^weekly review$/i.test(label)) { sh.getRange(b._row, col('label')).setValue('Self weekly review'); log.renamed++; }
+        if (/^monthly review$/i.test(label)) { sh.getRange(b._row, col('label')).setValue('Self monthly review'); log.renamed++; }
+        if (b.toWeek && String(b.toWeek) < W) return;
+        const cur = effSlot_(b, W, ovs);
+        if (!regular(b)) { if (!cur.off) named.push(cur); return; }
+        if (/^[A-Z]{3}\d{4}$/.test(String(b.slotId)) && String(b.fromWeek) >= W) return; // đã là buổi lịch mới
+        const busy = !cur.off && (activeRegs_(W, b.slotId).length > 0 || sent[String(b.slotId)]);
+        if (busy) { kept.push(cur); log.keptThisWeek.push(cur.day + ' ' + cur.start); }
+        sh.getRange(b._row, col('toWeek')).setValue(busy ? W : prev);
+        log.stopped++;
+      });
+      const have = rows_('Slots').map(s => String(s.slotId));
+      scheduleSlots_().forEach(n => {
+        if (have.indexOf(n.slotId) >= 0) return;
+        if (named.some(x => overlaps(n, x))) { log.skipped.push(n.day + ' ' + n.start); return; }
+        n.fromWeek = kept.some(x => overlaps(n, x)) ? next : W;
+        append_('Slots', n);
+        log.added++;
+      });
+      props.setProperty('SCHEDULE_LOG', JSON.stringify(log));
+      props.setProperty('SCHEDULE_VERSION', SCHEDULE_VERSION);
+    });
+  } catch (err) {
+    console.warn('migrateSchedule_: ' + err);
+  }
+}
+
+/** Buổi có trong lịch của tuần này không (cột active + fromWeek/toWeek của sheet Slots). */
+function inWeek_(week) {
+  return s => isActive_(s) && (!s.fromWeek || String(s.fromWeek) <= week) && (!s.toWeek || String(s.toWeek) >= week);
+}
+
 function doPost(e) {
   let out;
   const t0 = Date.now();
   try {
     const req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     autoConfigKeys_();
+    migrateSchedule_();
     const fn = ACTIONS[req.action];
     if (!fn) throw new Error('Unknown action: ' + req.action);
     const run = () => {
@@ -1273,7 +1347,7 @@ function weekDataNow_(weekStart, user) {
   const cfg = cfg_();
   const ovs = overrides_();
   const labels = weekLabels_(week);
-  const all = rows_('Slots').filter(isActive_).map(b => {
+  const all = rows_('Slots').filter(inWeek_(week)).map(b => {
     const s = effSlot_(b, week, ovs);
     const out = {
       slotId: String(s.slotId), label: labels[String(s.slotId)] || s.label, day: s.day,
@@ -1429,7 +1503,7 @@ function buildReview_(month) {
 function countAllSessions_(month, slots, ovs) {
   const all = Object.keys(slots).map(k => slots[k]).filter(s => s.type === 'all' && isActive_(s));
   let n = 0;
-  mondaysInMonth_(month, true).forEach(w => all.forEach(b => {
+  mondaysInMonth_(month, true).forEach(w => all.filter(inWeek_(w)).forEach(b => {
     const e = effSlot_(b, w, ovs);
     const d = slotDate_(w, e.day);
     if (!e.off && d.slice(0, 7) === month && d <= todayVN_()) n++;
@@ -1730,7 +1804,7 @@ function preload_() {
       const pad = v => (typeof v === 'string' ? v.replace(/^(\d{4}-\d\d-\d\d) (\d:\d\d)/, '$1 0$2') : v); // "2026-12-16 9:43:13"
       const rows = toRows_((vr.values || []).map(r => r.map(pad)));
       // Ô được Sheets lưu kiểu ngày/giờ có thể hiện khác định dạng của app: sheet đó đọc theo cách cũ
-      const odd = rows.some(o => ['weekStart', 'date', 'start', 'end'].some(k => o[k] !== undefined && !plain.test(String(o[k]))));
+      const odd = rows.some(o => ['weekStart', 'date', 'start', 'end', 'fromWeek', 'toWeek'].some(k => o[k] !== undefined && !plain.test(String(o[k]))));
       if (!odd) READ_[PRELOAD[i]] = rows;
     });
   } catch (e) { console.warn('preload: ' + e); }
@@ -1864,7 +1938,7 @@ function overrides_() {
 
 /**
  * Số người tối đa của 1 buổi. Buổi small group thường ("Session N") dùng Config.MAX_PER_SESSION;
- * buổi có tên riêng (Weekly/Monthly review, All Members) và khi MAX_PER_SESSION trống thì dùng cột capacity của Slots.
+ * buổi có tên riêng (Self weekly/monthly review, All Members) và khi MAX_PER_SESSION trống thì dùng cột capacity của Slots.
  */
 function slotCap_(s, cfg) {
   const own = Number(s.capacity) || 4;
@@ -1884,12 +1958,12 @@ function slotAt_(week, id) {
 function weekLabels_(week) {
   return readOnce_(() => {
     const ovs = overrides_(), sent = sentMap_(week, {}), out = {}, used = {};
-    const slots = rows_('Slots').filter(isActive_).map(b => effSlot_(b, week, ovs)).sort(byTime_);
+    const slots = rows_('Slots').filter(inWeek_(week)).map(b => effSlot_(b, week, ovs)).sort(byTime_);
     slots.forEach(s => { out[String(s.slotId)] = s.label; });
-    // "Weekly review" vào Chủ nhật cuối cùng của tháng là "Monthly review" (đã gửi lời mời thì giữ tên trong lời mời)
-    slots.filter(s => /^weekly review$/i.test(String(s.label).trim()) && s.day === 'SUN').forEach(s => {
+    // "Self weekly review" vào Chủ nhật cuối cùng của tháng là "Self monthly review" (đã gửi lời mời thì giữ tên trong lời mời)
+    slots.filter(s => /^(self )?weekly review$/i.test(String(s.label).trim()) && s.day === 'SUN').forEach(s => {
       const date = slotDate_(week, 'SUN'), m = sent[String(s.slotId)];
-      if (date.slice(0, 7) !== addDays_(date, 7).slice(0, 7) && !(m && /weekly review/i.test(String(m.subject)))) out[String(s.slotId)] = 'Monthly review';
+      if (date.slice(0, 7) !== addDays_(date, 7).slice(0, 7) && !(m && /weekly review/i.test(String(m.subject)))) out[String(s.slotId)] = 'Self monthly review';
     });
     const numbered = slots.filter(s => s.type !== 'all' && /^Session \d+$/.test(String(s.label).trim()));
     numbered.forEach(s => {

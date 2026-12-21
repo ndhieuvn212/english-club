@@ -159,7 +159,7 @@ textarea { resize: vertical; }
 .sw.mid { background: var(--mid-bg); border-color: var(--mid-bd); }
 .sw.full { background: var(--full-bg); border-color: var(--full-bd); }
 .sw.all { background: var(--all-bg); border-color: var(--all-bg); }
-.sw.mine { background: #fff; border: 2.5px solid var(--mine); }
+.sw.mine { background: var(--mine); border: 1px solid var(--mine); }
 
 .cal-scroll { overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
 .cal { min-width: 860px; padding-bottom: 12px; }
@@ -221,6 +221,9 @@ textarea { resize: vertical; }
 .slot.full, .ag-slot.full { background: var(--full-bg); border-color: var(--full-bd); color: var(--full-ink); }
 .slot.all, .ag-slot.all { background: var(--all-bg); border-color: var(--all-bg); color: var(--all-ink); }
 .slot.mine, .ag-slot.mine { box-shadow: 0 0 0 2.5px var(--mine); }
+/* Buổi mình đã chọn: tô hẳn màu xanh đậm để nhìn lướt là thấy */
+.slot.mine:not(.all), .ag-slot.mine:not(.all) { background: var(--mine); border-color: var(--mine); color: #fff; }
+.slot.mine.all, .ag-slot.mine.all { box-shadow: 0 0 0 3px #ffb300; }
 .slot.past, .ag-slot.past { opacity: .45; filter: grayscale(.4); }
 .s-badge { font-size: 10px; background: #fff; border-radius: 99px; padding: 0 4px; line-height: 14px; }
 .s-badge.approved { color: #0d4a94; }

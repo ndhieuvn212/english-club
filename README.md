@@ -213,7 +213,11 @@ Sau buổi họp, app hỏi Teams xem ai đã vào cuộc gọi rồi điểm da
 
 ### Số thứ tự buổi học
 
-Các buổi tên "Session N" được đánh số lại 1, 2, 3… theo ngày giờ trong từng tuần (`weekLabels_` trong `Code.gs`), nên số ghi trong sheet `Slots` không quan trọng. Buổi đã gửi lời mời Teams giữ số trong lời mời. Buổi "Weekly review" rơi vào Chủ nhật cuối cùng của tháng tự đổi tên thành "Monthly review". Tên khác ("All Members") giữ nguyên.
+Các buổi tên "Session N" được đánh số lại 1, 2, 3… theo ngày giờ trong từng tuần (`weekLabels_` trong `Code.gs`), nên số ghi trong sheet `Slots` không quan trọng. Buổi đã gửi lời mời Teams giữ số trong lời mời. Buổi "Self weekly review" rơi vào Chủ nhật cuối cùng của tháng tự đổi tên thành "Self monthly review". Tên khác ("All Members") giữ nguyên.
+
+### Lịch chuẩn (45 phút/buổi)
+
+Từ tuần 21/12/2026: Thứ 2–6 lúc 08:00 và 18:00–21:45 (6 buổi/ngày), Thứ 7 và Chủ nhật 07:00–22:00 (20 buổi/ngày), mỗi buổi 45 phút (`SCHEDULE` trong `Code.gs`). Lần deploy đầu tiên tự chuyển sheet `Slots` sang lịch này (`migrateSchedule_`): buổi "Session N" cũ có `toWeek`, buổi mới có `fromWeek`, nên các tuần trước vẫn giữ lịch cũ. Buổi mới trùng giờ một buổi có tên riêng (review, All Members) thì không tạo. Kết quả chuyển đổi hiện ở `schedule` khi mở URL Web app.
 
 ### Session report tự động (nút **⚙️ Check & create report** và `AUTO_REPORTS`)
 

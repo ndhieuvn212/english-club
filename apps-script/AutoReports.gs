@@ -39,7 +39,7 @@ function autoReportsJob() {
   const thisWeek = mondayOf_(todayVN_()), waiting = [];
   [addDays_(thisWeek, -7), thisWeek].forEach(week => {
     const ovs = overrides_(), labels = weekLabels_(week);
-    rows_('Slots').filter(isActive_).map(b => effSlot_(Object.assign({}, b, { label: labels[String(b.slotId)] || b.label }), week, ovs)).filter(s => !s.off).forEach(slot => {
+    rows_('Slots').filter(inWeek_(week)).map(b => effSlot_(Object.assign({}, b, { label: labels[String(b.slotId)] || b.label }), week, ovs)).filter(s => !s.off).forEach(slot => {
       const age = (now - slotEndMs_(week, slot)) / 60000;
       const going = open.some(o => String(o.weekStart) === week && String(o.slotId) === String(slot.slotId));
       if (!going && (!on || age < AUTO_.START_MIN || age > AUTO_.MAX_AGE_MIN)) return;
