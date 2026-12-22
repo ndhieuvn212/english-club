@@ -54,7 +54,7 @@ const DEFAULT_CONFIG = [
   ['SEND_BEFORE', 'no', 'yes = buổi nào chưa gửi lời mời Teams thì tự gửi trước giờ học SEND_BEFORE_HOURS tiếng, chỉ cho người đã đăng ký (không ai đăng ký thì thôi); không khoá sign-up. Kiểm tra mỗi 15 phút'],
   ['SEND_BEFORE_HOURS', '1', 'Gửi lời mời trước giờ học bao nhiêu tiếng khi SEND_BEFORE = yes (vd. 1, 2, 0.5)'],
   ['TEAMS_CHANNEL_URL', '', 'Link Teams channel của club (Teams → channel → … → Get link to channel). Có link thì trang web hiện "📢 Club updates" cho mọi người sau khi đăng nhập. Để trống = ẩn'],
-  ['SYNC_ON_SIGNUP', 'no', 'yes = khi thành viên tự đăng ký / huỷ một buổi đã gửi lời mời Teams thì cập nhật lời mời ngay (flow Update meeting). no = không cập nhật. Tutor thêm người vào buổi / Reject thì luôn cập nhật'],
+  ['SYNC_ON_SIGNUP', 'no', 'yes = khi thành viên tự đăng ký / huỷ một buổi đã gửi lời mời Teams thì cập nhật lời mời ngay (flow Update meeting); buổi của tuần hiện tại chưa gửi lời mời thì gửi ngay cho người vừa đăng ký. no = không cập nhật. Tutor thêm người vào buổi / Reject thì luôn cập nhật'],
   ['AUTO_LOCK_SEND', 'yes', 'yes = 00:05 thứ Hai tự gửi lời mời Teams cho người đã đăng ký (buổi không ai đăng ký thì không gửi). no = admin gửi (🤖 Send) bằng tay. Tuần đang diễn ra không bị khoá: thành viên đăng ký / huỷ được tới khi buổi kết thúc; admin khoá tay bằng Approve & lock'],
 ];
 
@@ -522,7 +522,8 @@ const ACTIONS = {
       note = [['Member', m.name], ['Session', slotText_(week, slot)], ['Added by', user.name], ['Seats', (regs.length + 1) + '/' + cap]];
       return { week: null, warnings: [], message: 'Added ' + m.name + (full ? ' (over capacity)' : ''), _w: week, _s: String(slot.slotId) };
     });
-    const sync = syncMeeting_(res._w, res._s, user);
+    let sync = '';
+    try { sync = syncOrSend_(res._w, res._s, user); } catch (e) { sync = 'sending the Teams invite failed (' + String(e.message || e).slice(0, 100) + ')'; }
     if (sync) res.message += ' · ' + sync;
     res.week = weekData_(res._w, user);
     delete res._w; delete res._s;
@@ -1065,8 +1066,8 @@ function postTeamsCard_(card) {
 }
 
 /** Gửi từng buổi (có người tham dự, chưa diễn ra, chưa gửi) sang flow tạo cuộc họp Teams. */
-/** Nội dung gửi sang flow cho 1 buổi: tiêu đề, giờ, danh sách email mời. null = chưa có ai. */
-function meetingBody_(week, s, d, cfg) {
+/** Nội dung gửi sang flow cho 1 buổi: tiêu đề, giờ, danh sách email mời. null = chưa có ai. onlyEmails: dùng danh sách này thay cho người đã đăng ký. */
+function meetingBody_(week, s, d, cfg, onlyEmails) {
   const utc = lc_(cfg.MEETING_TIMES) === 'utc';
   const name = String(cfg.CLUB_NAME || 'English Club');
   const memberBy = {};
@@ -1081,7 +1082,7 @@ function meetingBody_(week, s, d, cfg) {
   };
   const date = slotDate_(week, s.day);
   const regs = d.registrations.filter(r => r.slotId === s.slotId && (r.status === 'pending' || r.status === 'approved'));
-  const emails = regs.map(r => invite(r.email)); // chỉ người đã đăng ký – kể cả buổi All Members
+  const emails = onlyEmails || regs.map(r => invite(r.email)); // chỉ người đã đăng ký – kể cả buổi All Members
   const attendees = emails.filter((e, i) => e && emails.indexOf(e) === i);
   if (!attendees.length) return null;
   const topics = regs.map(r => '<li>' + esc_(r.name) + (r.topic ? ': ' + esc_(r.topic) : '') + '</li>').join('');
@@ -1107,11 +1108,24 @@ function resync_(res, user) {
   delete res._w; delete res._s;
   if (!week || !slotId || !yes_(cfg_().SYNC_ON_SIGNUP)) return;
   let sync = '';
-  try { sync = syncMeeting_(week, slotId, user); } catch (e) { sync = ''; console.warn('resync_: ' + e); }
-  if (sync === 'Teams invite updated') {
-    res.message += ' · Teams invite updated';
+  try { sync = syncOrSend_(week, slotId, user); } catch (e) { sync = ''; console.warn('resync_: ' + e); }
+  if (/^Teams invite (updated|sent)/.test(sync)) {
+    res.message += ' · ' + sync;
     res.week = weekData_(week, user);
   } else if (sync && user.role === 'admin') res.message += ' · ' + sync;
+}
+
+/**
+ * Đã gửi lời mời → cập nhật người dự. Chưa gửi, đang là tuần hiện tại, buổi chưa kết thúc và có người đăng ký
+ * → gửi lời mời cho buổi đó ngay (không khoá gì). Tuần sau thì chờ gửi như bình thường.
+ */
+function syncOrSend_(week, slotId, user) {
+  slotId = String(slotId);
+  if (sentMap_(week, {})[slotId]) return syncMeeting_(week, slotId, user);
+  if (week !== mondayOf_(todayVN_()) || !activeRegs_(week, slotId).length) return '';
+  if (!String(cfg_().MEETING_FLOW_URL || '').trim()) return '';
+  const r = sendMeetings_(week, [slotId], false, { name: user.name, email: user.email, role: 'admin' });
+  return /^Sent 1 /.test(r.message) ? 'Teams invite sent' : '';
 }
 
 function syncMeeting_(week, slotId, user) {
@@ -1123,7 +1137,12 @@ function syncMeeting_(week, slotId, user) {
   const cfg = cfg_();
   const url = String(cfg.UPDATE_MEETING_FLOW_URL || '').trim();
   if (!url) { ensureConfigKeys_(); return 'the Teams invite was NOT updated (UPDATE_MEETING_FLOW_URL is empty in Config)'; }
-  const body = meetingBody_(week, s, d, cfg);
+  let body = meetingBody_(week, s, d, cfg);
+  const lastLeft = !body;
+  if (lastLeft) { // không còn ai: chỉ để lại email người tổ chức → người cuối bị gỡ, cuộc họp (và link) giữ cho người đăng ký sau
+    const owner = String(cfg.AUTO_REPORT_OWNER || '').trim();
+    body = owner ? meetingBody_(week, s, d, cfg, [owner]) : null;
+  }
   if (!body) return 'nobody is left in this session – cancel the Teams meeting in your calendar if needed';
   body.oldSubject = sent[slotId].subject || body.subject;
   let code = 0, note = '';
@@ -1135,9 +1154,9 @@ function syncMeeting_(week, slotId, user) {
   const good = code && code < 300;
   withLock_(() => append_('Meetings', {
     weekStart: week, slotId: slotId, subject: body.subject, start: s.start, end: s.end, attendees: body.attendees,
-    sentAt: "'" + stamp_().slice(0, 16), sentBy: user.name, status: good ? 'updated' : 'update failed', note: note,
+    sentAt: "'" + stamp_().slice(0, 16), sentBy: user.name, status: good ? 'updated' : 'update failed', note: [lastLeft ? 'last member left' : '', note].filter(Boolean).join(' · '),
   }));
-  return good ? 'Teams invite updated' : 'updating the Teams invite failed (' + (note || 'error') + ')';
+  return good ? (lastLeft ? 'Teams invite updated (last member removed)' : 'Teams invite updated') : 'updating the Teams invite failed (' + (note || 'error') + ')';
 }
 
 function sendMeetings_(week, slotIds, force, user) {
@@ -1492,7 +1511,7 @@ function setStatus_(p, user, status) {
   Object.keys(resync).forEach(k => {
     const parts = k.split('|');
     let sync = '';
-    try { sync = syncMeeting_(parts[0], parts[1], user); } catch (e) { sync = 'updating the Teams invite failed (' + String(e.message || e).slice(0, 100) + ')'; }
+    try { sync = syncOrSend_(parts[0], parts[1], user); } catch (e) { sync = 'updating the Teams invite failed (' + String(e.message || e).slice(0, 100) + ')'; }
     if (sync && notes.indexOf(sync) < 0) notes.push(sync);
   });
   if (notes.length) { res.message += ' · ' + notes.join(' · '); res.week = weekData_(p.weekStart, user); }
