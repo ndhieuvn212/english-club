@@ -2298,7 +2298,7 @@ function overrides_() {
  */
 function slotCap_(s, cfg) {
   const own = Number(s.capacity) || 4;
-  const regular = s.type !== 'all' && /^(session \d*)?$/i.test(String(s.label || '').trim());
+  const regular = s.regular !== undefined ? s.regular : regular_(s); // slotAt_ đã đổi tên ("MON-18") nên mang theo cờ regular
   const max = Number((cfg || cfg_()).MAX_PER_SESSION);
   return regular && max > 0 ? max : own;
 }
@@ -2347,6 +2347,9 @@ function weekLabels_(week) {
   });
 }
 
+/** Buổi small group thường: tên trong sheet Slots là "Session N" (hoặc trống). */
+function regular_(b) { return b.type !== 'all' && /^(session \d*)?$/i.test(String(b.label || '').trim()); }
+
 /** Tên buổi theo thứ-giờ: MON 18:00 → "MON-18", SAT 07:00 → "SAT-7", SUN 08:00 → "SUN-8", giờ lẻ thì "MON-8:30". */
 function dayHourLabel_(day, start) {
   const p = hhmm_(start).split(':');
@@ -2354,7 +2357,7 @@ function dayHourLabel_(day, start) {
 }
 
 function labelled_(week, b) {
-  return b ? Object.assign({}, b, { label: weekLabels_(week)[String(b.slotId)] || b.label }) : b;
+  return b ? Object.assign({}, b, { regular: regular_(b), label: weekLabels_(week)[String(b.slotId)] || b.label }) : b;
 }
 
 function byTime_(a, b) {
@@ -2394,7 +2397,7 @@ function publicSlot_(week, id) {
 
 function privSlot_(base, reg, id) {
   id = id || privId_(base.slotId);
-  return Object.assign({}, base, { slotId: id, label: base.label + privTag_(id), capacity: isRoom_(id) ? roomMax_() : 1, private: true, room: isRoom_(id), who: reg ? reg.name : '' });
+  return Object.assign({}, base, { slotId: id, label: base.label + privTag_(id), capacity: isRoom_(id) ? roomMax_() : 1, regular: false, private: true, room: isRoom_(id), who: reg ? reg.name : '' });
 }
 
 /** Các buổi private của tuần (đã được tutor nhận), từ danh sách buổi public đã tính ngày giờ. */
