@@ -90,10 +90,10 @@ window.MockApi = (function () {
   // Buổi private: demo cho An và Bình (giống PRIVATE_USERS trong Config)
   const PRIV_USERS = ['Nguyễn Văn An', 'Trần Thị Bình'], isPriv = id => /-(P|R\d+)$/.test(id), isRoom = id => /-R\d+$/.test(id), baseId = id => id.replace(/-(P|R\d+)$/, ''), ROOM_MAX = 4;
   const busy = (db, w, base, email) => db.registrations.some(r => r.weekStart === w && baseId(r.slotId) === base && r.email === email && openSt(r));
-  const canRoom = (db, w, s, u) => u.role !== 'admin' && w > mondayOf(vnNow().slice(0, 10)) && s.type === 'small' && !busy(db, w, s.slotId, u.email) && !db.registrations.some(r => r.weekStart === w && isRoom(r.slotId) && r.email === u.email && r.creator && openSt(r));
+  const canRoom = (db, w, s, u) => u.role !== 'admin' && w > mondayOf(vnNow().slice(0, 10)) && s.type === 'small' && !busy(db, w, s.slotId, u.email);
   const privRegs = (db, w) => db.registrations.filter(r => r.weekStart === w && /-P$/.test(r.slotId)), openSt = r => ['requested', 'pending', 'approved'].includes(r.status);
   const canAsk = (db, w, s, u) => PRIV_USERS.includes(u.name) && w > mondayOf(vnNow().slice(0, 10)) && s.type === 'small' && !busy(db, w, s.slotId, u.email)
-    && !privRegs(db, w).some(r => openSt(r) && (r.email === u.email || r.slotId === s.slotId + '-P')) && !privRegs(db, w).some(r => r.email === u.email && r.slotId === s.slotId + '-P' && r.status === 'declined');
+    && !privRegs(db, w).some(r => openSt(r) && r.slotId === s.slotId + '-P') && !privRegs(db, w).some(r => r.email === u.email && r.slotId === s.slotId + '-P' && r.status === 'declined');
 
   function weekData(db, weekStart, user) {
     const week = mondayOf(weekStart || vnNow().slice(0, 10));

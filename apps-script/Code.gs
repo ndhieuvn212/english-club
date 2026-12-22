@@ -2368,7 +2368,7 @@ function regById_(id) {
 /* ---------- buổi riêng với tutor (private) ----------
  * Đăng ký có slotId = <slotId buổi public>-P: requested = đang chờ tutor, pending/approved = có buổi private, declined = tutor từ chối / hết hạn.
  * Buổi private không có trong sheet Slots: nó lấy ngày giờ của buổi public và chỉ hiện với người đó và tutor / admin. */
-const PRIV_ = { ASK_HOURS: 24, ROOM_HOURS: 1, ALONE_HOURS: 0.5, ANSWER_HOURS: 2, PER_WEEK: 1 }; // xin tutor trước ít nhất 1 ngày (24 tiếng), tạo phòng riêng trước ít nhất 1 tiếng (30 phút trước giờ học mà vẫn 1 người thì tự huỷ); tutor không trả lời trước giờ học 2 tiếng thì tự từ chối
+const PRIV_ = { ASK_HOURS: 24, ROOM_HOURS: 1, ALONE_HOURS: 0.5, ANSWER_HOURS: 2 }; // xin tutor trước ít nhất 1 ngày (24 tiếng), tạo phòng riêng trước ít nhất 1 tiếng (30 phút trước giờ học mà vẫn 1 người thì tự huỷ); tutor không trả lời trước giờ học 2 tiếng thì tự từ chối
 
 function isPriv_(id) { return /-(P|R\d+)$/.test(String(id)); } // buổi riêng với tutor hoặc phòng riêng
 function isOne_(id) { return /-P$/.test(String(id)); }           // buổi riêng với tutor
@@ -2426,7 +2426,6 @@ function privBlock_(week, slot, user) {
   if (!slot || !isActive_(slot) || slot.off || slot.type === 'all' || /review/i.test(String(slot.label))) return 'You cannot ask for a private session here';
   if (privStartsIn_(week, slot) < PRIV_.ASK_HOURS) return 'Please ask the tutor at least 1 day (' + PRIV_.ASK_HOURS + ' hours) before the session starts';
   const me = lc_(user.email), all = privRegs_(week), open = r => ['requested', 'pending', 'approved'].indexOf(r.status) >= 0;
-  if (all.filter(r => lc_(r.email) === me && open(r)).length >= PRIV_.PER_WEEK) return 'You can have ' + PRIV_.PER_WEEK + ' private session per week';
   if (busyAt_(week, '', me, slot.slotId)) return 'You already have a session at this time';
   const here = all.filter(r => String(r.slotId) === privId_(slot.slotId));
   if (here.some(r => lc_(r.email) === me && r.status === 'declined') || here.some(open)) return 'The tutor is not available for a private session at this time – please pick another one';
@@ -2479,10 +2478,7 @@ function roomBlock_(week, slot, user) {
   if (!slot || !isActive_(slot) || slot.off || slot.type === 'all' || /review/i.test(String(slot.label))) return 'You cannot create a private room here';
   if (privStartsIn_(week, slot) < PRIV_.ROOM_HOURS) return 'Please create the room at least ' + PRIV_.ROOM_HOURS + ' hour before the session starts';
   if (busyAt_(week, '', user.email, slot.slotId)) return 'You already have a session at this time';
-  const first = {};
-  rows_('Registrations').filter(r => r.weekStart === week && isRoom_(r.slotId)).forEach(r => { if (!first[r.slotId] || String(r.createdAt) < String(first[r.slotId].createdAt)) first[r.slotId] = r; });
-  const mine = Object.keys(first).filter(id => lc_(first[id].email) === lc_(user.email) && activeRegs_(week, id).length);
-  return mine.length >= PRIV_.PER_WEEK ? 'You can create ' + PRIV_.PER_WEEK + ' private room per week' : '';
+  return '';
 }
 
 /** Gửi tin Teams cho 1 lời mời đã lưu và ghi kết quả vào cột message. Không ném lỗi: trả về lỗi hoặc ''. Lỗi thì lời mời vẫn hiện trên web. */

@@ -669,7 +669,7 @@
     const names = (S.data.names || []).filter(x => x !== S.user.name).sort((a, b) => a.localeCompare(b, 'vi'));
     return `<details class="me-box private" ${pick.length ? 'open' : ''}>
       <summary><b>🔒 Or: create a private room</b></summary>
-      <p class="muted small">Choose up to ${max} ${max === 1 ? 'person' : 'people'}. Only they can see and join the room – no approval needed. It runs at the same time as the public session, with its own Teams meeting. Create it at least 1 hour before the start. One room per week.</p>
+      <p class="muted small">Choose up to ${max} ${max === 1 ? 'person' : 'people'}. Only they can see and join the room – no approval needed. It runs at the same time as the public session, with its own Teams meeting. Create it at least 1 hour before the start.</p>
       <div class="pick-list">${names.map(x => `<label class="chip"><input type="checkbox" data-act="room-pick" data-slot="${s.slotId}" value="${esc(x)}" ${pick.includes(x) ? 'checked' : ''}> ${esc(x)}</label>`).join('')}</div>
       <button class="btn private block" data-act="create-room" data-slot="${s.slotId}">Create the room and invite${pick.length ? ` (${pick.length})` : ''}</button>
     </details>`;
@@ -798,7 +798,7 @@
     if (!s.private && !mine && priv().ask.includes(s.slotId)) me += `
         <div class="me-box private">
           <h4>🔒 Or: private session with the tutor</h4>
-          <p class="muted small">Only you and the tutor, at the same time as the public session. Ask at least 1 day before; the tutor has to accept first.${me.includes('id="topic"') ? ' Your topic above is sent too.' : ''} One private session per week.</p>
+          <p class="muted small">Only you and the tutor, at the same time as the public session. Ask at least 1 day before; the tutor has to accept first.${me.includes('id="topic"') ? ' Your topic above is sent too.' : ''}</p>
           <button class="btn private block" data-act="ask-priv" data-slot="${s.slotId}">Ask the tutor for a private session</button>
         </div>`;
     if (!s.private && !mine && !(pm && pm.status === 'requested') && (priv().rooms || []).includes(s.slotId)) me += roomBox(s);
