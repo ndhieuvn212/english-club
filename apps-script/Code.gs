@@ -277,8 +277,8 @@ function migrateSchedule_() {
       const setEnd = (shName, r, t) => sheet_(shName).getRange(r._row, sheet_(shName).getRange(1, 1, 1, sheet_(shName).getLastColumn()).getValues()[0].indexOf('end') + 1).setNumberFormat('@').setValue(t);
       rows_('Slots').filter(isActive_).forEach(b => {
         const label = String(b.label || '').trim();
-        if (/^weekly review$/i.test(label)) { sh.getRange(b._row, col('label')).setValue('Self weekly review'); log.renamed++; }
-        if (/^monthly review$/i.test(label)) { sh.getRange(b._row, col('label')).setValue('Self monthly review'); log.renamed++; }
+        if (/^weekly review$/i.test(label)) { sh.getRange(b._row, col('label')).setValue('Self Weekly Review'); log.renamed++; }
+        if (/^monthly review$/i.test(label)) { sh.getRange(b._row, col('label')).setValue('Self Monthly Review'); log.renamed++; }
         if (b.toWeek && String(b.toWeek) < W) return;
         const cur = effSlot_(b, W, ovs);
         if (/^(self )?(weekly|monthly) review$/i.test(label)) { // buổi review cũng 45 phút (từ tuần W)
@@ -2317,11 +2317,15 @@ function weekLabels_(week) {
   return readOnce_(() => {
     const ovs = overrides_(), sent = sentMap_(week, {}), out = {}, used = {};
     const slots = rows_('Slots').filter(inWeek_(week)).map(b => effSlot_(b, week, ovs)).sort(byTime_);
-    slots.forEach(s => { out[String(s.slotId)] = s.label; });
-    // "Self weekly review" vào Chủ nhật cuối cùng của tháng là "Self monthly review" (đã gửi lời mời thì giữ tên trong lời mời)
+    // Tên buổi review luôn viết hoa đúng, dù sheet Slots ghi "Self weekly review"
+    slots.forEach(s => {
+      const rv = String(s.label).trim().match(/^(?:self )?(weekly|monthly) review$/i);
+      out[String(s.slotId)] = rv ? (lc_(rv[1]) === 'monthly' ? 'Self Monthly Review' : 'Self Weekly Review') : s.label;
+    });
+    // "Self Weekly Review" vào Chủ nhật cuối cùng của tháng là "Self Monthly Review" (đã gửi lời mời thì giữ tên trong lời mời)
     slots.filter(s => /^(self )?weekly review$/i.test(String(s.label).trim()) && s.day === 'SUN').forEach(s => {
       const date = slotDate_(week, 'SUN'), m = sent[String(s.slotId)];
-      if (date.slice(0, 7) !== addDays_(date, 7).slice(0, 7) && !(m && /weekly review/i.test(String(m.subject)))) out[String(s.slotId)] = 'Self monthly review';
+      if (date.slice(0, 7) !== addDays_(date, 7).slice(0, 7) && !(m && /weekly review/i.test(String(m.subject)))) out[String(s.slotId)] = 'Self Monthly Review';
     });
     const numbered = slots.filter(s => s.type !== 'all' && /^Session \d+$/.test(String(s.label).trim()));
     if (week >= SCHEDULE_FROM) { // từ lịch 45 phút: tên = thứ-giờ bắt đầu, vd "2-18", "7-7", "CN-8"
