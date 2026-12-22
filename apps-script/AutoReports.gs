@@ -42,7 +42,8 @@ function autoReportsJob() {
   const thisWeek = mondayOf_(todayVN_()), waiting = [];
   [addDays_(thisWeek, -7), thisWeek].forEach(week => {
     const ovs = overrides_(), labels = weekLabels_(week);
-    rows_('Slots').filter(inWeek_(week)).map(b => effSlot_(Object.assign({}, b, { label: labels[String(b.slotId)] || b.label }), week, ovs)).filter(s => !s.off).forEach(slot => {
+    const slots = rows_('Slots').filter(inWeek_(week)).map(b => effSlot_(Object.assign({}, b, { label: labels[String(b.slotId)] || b.label }), week, ovs)).filter(s => !s.off);
+    slots.concat(privSlots_(week, slots)).forEach(slot => {
       const age = (now - slotEndMs_(week, slot)) / 60000;
       const going = open.some(o => String(o.weekStart) === week && String(o.slotId) === String(slot.slotId));
       if (!going && (!on || age < AUTO_.START_MIN || age > AUTO_.MAX_AGE_MIN)) return;
@@ -371,7 +372,7 @@ function speakers_(week, slotId, entries, cfg) {
     const last = lines[lines.length - 1];
     if (last && last.who === e.who) last.text += ' ' + e.text; else lines.push({ who: e.who, text: e.text });
   });
-  const people = Object.keys(by).map(k => by[k]).filter(p => p.email && p.role !== 'tutor')
+  const people = Object.keys(by).map(k => by[k]).filter(p => p.email && p.role !== 'tutor' && !(isOne_(slotId) && isTutor_(p.email)))
     .map(p => ({ who: p.who, email: p.email, name: p.name, turns: p.turns, text: p.text.join(' ') }));
   return { people: people, unknown: unknown, script: lines.map(l => l.who + ': ' + l.text).join('\n') };
 }

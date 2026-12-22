@@ -56,6 +56,12 @@ const DEFAULT_CONFIG = [
   ['SEND_BEFORE_HOURS', '1', 'Gửi lời mời trước giờ học bao nhiêu tiếng khi SEND_BEFORE = yes (vd. 1, 2, 0.5)'],
   ['TEAMS_CHANNEL_URL', '', 'Link Teams channel của club (Teams → channel → … → Get link to channel). Có link thì trang web hiện "📢 Club updates" cho mọi người sau khi đăng nhập. Để trống = ẩn'],
   ['INVITE_FLOW_URL', '', 'Tuỳ chọn: URL flow Power Automate riêng cho tin rủ bạn (vd. gửi bằng Flow bot). Để trống = dùng MESSAGE_FLOW_URL'],
+  ['PRIVATE_SESSIONS', 'no', 'yes = thành viên trong PRIVATE_USERS xin được buổi riêng với tutor (chạy song song với buổi public), no = tắt. Buổi đã được tutor nhận thì vẫn giữ khi tắt'],
+  ['PRIVATE_TUTOR', '', 'Tutor của buổi riêng: tên (đúng như cột name của sheet Members) hoặc email Teams. Người này nhận yêu cầu, bấm Accept / Decline và được mời họp; đổi lúc nào cũng được. Chỉ 1 người. Để trống = người có role tutor trong Members'],
+  ['PRIVATE_USERS', '', 'Tên các thành viên được xin buổi riêng với tutor, đúng như cột name của sheet Members, cách nhau bằng dấu phẩy'],
+  ['PRIVATE_ROOMS', 'no', 'yes = thành viên tự tạo phòng riêng (chạy song song với buổi public) và chọn người vào, no = tắt. Phòng đã tạo thì vẫn giữ khi tắt'],
+  ['PRIVATE_ROOM_USERS', '', 'Tên các thành viên được tạo phòng riêng, cách nhau bằng dấu phẩy. Để trống = mọi thành viên'],
+  ['PRIVATE_ROOM_MAX', '4', 'Số người tối đa trong 1 phòng riêng, tính cả người tạo'],
   ['SITE_URL', 'https://ndhieuvn212.github.io/english-club/', 'Địa chỉ trang web, dùng làm link trong tin nhắn rủ bạn vào buổi'],
   ['SYNC_ON_SIGNUP', 'no', 'yes = khi thành viên tự đăng ký / huỷ một buổi đã gửi lời mời Teams thì cập nhật lời mời ngay (flow Update meeting); buổi của tuần hiện tại chưa gửi lời mời thì gửi ngay cho người vừa đăng ký. no = không cập nhật. Tutor thêm người vào buổi / Reject thì luôn cập nhật'],
   ['AUTO_LOCK_SEND', 'yes', 'yes = 00:05 thứ Hai tự gửi lời mời Teams cho người đã đăng ký (buổi không ai đăng ký thì không gửi). no = admin gửi (🤖 Send) bằng tay. Tuần đang diễn ra không bị khoá: thành viên đăng ký / huỷ được tới khi buổi kết thúc; admin khoá tay bằng Approve & lock'],
@@ -88,7 +94,7 @@ const DEFAULT_SLOTS = scheduleSlots_().map(o => SHEETS.Slots.map(h => (o[h] === 
   .concat([['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE', '', '']]);
 
 // Mỗi sheet đọc 1 lần cho cả yêu cầu. Chỉ gồm hành động chỉ đọc, hoặc chỉ ghi bằng append_/update_/deleteRows_ bên trong withLock_.
-const READ_ACTIONS = ['getWeek', 'login', 'myFeedback', 'progressData', 'register', 'updateTopic', 'cancel', 'approve', 'reject', 'setLimit', 'answerRequest', 'setMode', 'inviteFriend', 'answerInvite'];
+const READ_ACTIONS = ['getWeek', 'login', 'myFeedback', 'progressData', 'register', 'updateTopic', 'cancel', 'approve', 'reject', 'setLimit', 'answerRequest', 'setMode', 'inviteFriend', 'answerInvite', 'askPrivate', 'answerPrivate', 'createRoom'];
 const KEY_ACTIONS = ['login', 'autoJob', 'autoResult']; // không cần token: login tự kiểm tra mật khẩu, auto* tự kiểm tra jobKey
 const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback', 'saveReport', 'sendFeedback', 'progressData', 'saveProgress', 'publishProgress', 'sendProgress', 'deleteProgress', 'fetchTeamsAttendance', 'teamsAttendancePreview', 'applyTeamsAttendance', 'addToSession', 'setupAutoMeetings', 'setupAutoReports', 'processReport', 'checkAutoReports', 'saveDobs', 'addHolidays'];
 
@@ -137,6 +143,7 @@ function setupMeetingTrigger() {
  * thì gửi lời mời cho người đã đăng ký (không khoá sign-up). Buổi đã gửi / không ai đăng ký thì bỏ qua.
  */
 function sendBeforeJob() {
+  try { privExpire_(); } catch (e) { console.warn('privExpire_: ' + e); }
   const cfg = cfg_();
   if (!yes_(cfg.SEND_BEFORE)) return;
   const hours = Number(String(cfg.SEND_BEFORE_HOURS || '1').replace(',', '.'));
@@ -386,9 +393,10 @@ const ACTIONS = {
     let note = null;
     const res = withLock_(() => {
       const week = validWeek_(p.weekStart);
-      const slot = slotAt_(week, p.slotId);
+      const slot = publicSlot_(week, p.slotId);
       if (!slot || !isActive_(slot) || slot.off) throw new Error('Session not found');
       assertOpen_(week, slot);
+      timeClash_(week, slot.slotId, user.email, 'You have');
       const regs = activeRegs_(week, slot.slotId);
       if (regs.some(r => lc_(r.email) === lc_(user.email))) throw new Error('You have already signed up for this session');
       if (requests_(week, slot.slotId).some(r => lc_(r.email) === lc_(user.email))) throw new Error('You have already asked to join this session');
@@ -434,7 +442,7 @@ const ACTIONS = {
   setLimit(p, user) {
     return withLock_(() => {
       const week = validWeek_(p.weekStart, true);
-      const slot = slotAt_(week, p.slotId);
+      const slot = publicSlot_(week, p.slotId);
       if (!slot || !isActive_(slot) || slot.off) throw new Error('Session not found');
       assertOpen_(week, slot);
       if (!canManageLimit_(week, slot.slotId, user)) throw new Error('Only the first member who signed up (or an admin) can set the limit');
@@ -453,7 +461,7 @@ const ACTIONS = {
   setMode(p, user) {
     return withLock_(() => {
       const week = validWeek_(p.weekStart, true);
-      const slot = slotAt_(week, p.slotId);
+      const slot = publicSlot_(week, p.slotId);
       if (!slot || !isActive_(slot) || slot.off || slot.type === 'all') throw new Error('Session not found');
       assertOpen_(week, slot);
       if (!canManageLimit_(week, slot.slotId, user)) throw new Error('Only the host (the first member who signed up) or an admin can change this');
@@ -472,8 +480,8 @@ const ACTIONS = {
     let to = null, info = null, inv = null;
     const res = withLock_(() => {
       const week = validWeek_(p.weekStart);
-      const slot = slotAt_(week, p.slotId);
-      if (!slot || !isActive_(slot) || slot.off || slot.type === 'all') throw new Error('Session not found');
+      const slot = isRoom_(p.slotId) ? slotAt_(week, p.slotId) : publicSlot_(week, p.slotId);
+      if (!slot || !isActive_(slot) || slot.off || slot.type === 'all' || (isRoom_(p.slotId) && !activeRegs_(week, p.slotId).length)) throw new Error('Session not found');
       assertOpen_(week, slot);
       const id = String(slot.slotId);
       if (!canManageLimit_(week, id, user)) throw new Error('Only the host (the first member who signed up) or an admin can invite');
@@ -487,26 +495,19 @@ const ACTIONS = {
       if (regs.length >= slotCap_(slot)) throw new Error('This session is full');
       const sent = invites_(week).filter(x => String(x.slotId) === id);
       if (sent.some(x => lc_(x.email) === email)) throw new Error(m.name + ' was already invited to this session');
-      if (sent.length >= MAX_INVITES) throw new Error('You can invite up to ' + MAX_INVITES + ' people to a session');
+      if (slot.room && busyAt_(week, id, email)) throw new Error(m.name + ' is not free at this time');
+      const most = MAX_INVITES + (slot.room ? slot.capacity : 0);
+      if (sent.length >= most) throw new Error('You can invite up to ' + most + ' people to a session');
       inv = { id: newId_(), weekStart: week, slotId: id, email: email, name: m.name, invitedBy: lc_(user.email), invitedByName: user.name, status: 'invited', createdAt: stamp_(), updatedAt: stamp_() };
       append_('SessionInvites', inv);
       HAS_ = {};
       to = m;
       const mine = regs.find(r => lc_(r.email) === lc_(user.email));
-      info = { label: slot.label, day: DAYS_LONG_[slot.day], date: slotDate_(week, slot.day), start: slot.start, end: slot.end, taken: regs.length, cap: slotCap_(slot), topic: mine ? mine.topic : '' };
+      info = { label: slot.label, day: DAYS_LONG_[slot.day], date: slotDate_(week, slot.day), start: slot.start, end: slot.end, taken: regs.length, cap: slotCap_(slot), topic: mine ? mine.topic : '', room: !!slot.room };
       return { week: null, warnings: [], message: '' };
     });
     // Gửi tin ngoài lock; lỗi thì lời rủ vẫn hiện trên web
-    let err = '';
-    try {
-      const cfg = cfg_();
-      const link = String(cfg.SITE_URL || '').trim().replace(/#.*$/, '');
-      const url = /^https:\/\//.test(link) ? link + '#' + inv.weekStart + '/' + encodeURIComponent(inv.slotId) : '';
-      sendTeamsMessage_(inviteEmail_(to, cfg), 'English Club – ' + user.name + ' invites you to a session', inviteHtml_(to, user, info, url), cfg, cfg.INVITE_FLOW_URL);
-    } catch (e) { err = String(e.message || e).slice(0, 100); }
-    try {
-      withLock_(() => { const row = invites_(inv.weekStart).find(x => x.id === inv.id); if (row) update_('SessionInvites', row, { message: err ? 'failed: ' + err : 'sent' }); });
-    } catch (e) { console.warn('inviteFriend: ' + e); }
+    const err = sendInvite_(inv, to, user, info);
     if (err) res.warnings.push('The Teams message was not sent (' + err + ') – please tell ' + to.name + ' yourself');
     res.message = err ? to.name + ' sees the invitation on this site' : 'Invitation sent to ' + to.name;
     res.week = weekData_(inv.weekStart, user);
@@ -523,7 +524,9 @@ const ACTIONS = {
       if (!slot || !isActive_(slot) || slot.off) throw new Error('Session not found');
       assertOpen_(week, slot);
       const done = status => update_('SessionInvites', inv, { status: status, updatedAt: stamp_() });
+      if (p.accept && slot.room && !activeRegs_(week, slot.slotId).length) throw new Error('This private room was cancelled');
       if (!p.accept) { done('declined'); return { week: weekData_(week, user), warnings: [], message: 'Invitation declined' }; }
+      timeClash_(week, slot.slotId, user.email, 'You have');
       const regs = activeRegs_(week, slot.slotId), cap = slotCap_(slot), me = lc_(user.email);
       if (regs.some(r => lc_(r.email) === me)) { done('joined'); return { week: weekData_(week, user), warnings: [], message: 'You are already in this session' }; }
       if (regs.length >= cap) throw new Error('This session is full');
@@ -535,7 +538,7 @@ const ACTIONS = {
         topic: cleanTopic_(p.topic), status: 'pending', createdAt: stamp_(), updatedAt: stamp_(), approvedBy: '', approvedAt: '',
       });
       done('joined');
-      note = [['Member', user.name], ['Session', slotText_(week, slot)], ['Invited by', inv.invitedByName], ['Seats', (regs.length + 1) + '/' + cap]];
+      if (!slot.room) note = [['Member', user.name], ['Session', slotText_(week, slot)], ['Invited by', inv.invitedByName], ['Seats', (regs.length + 1) + '/' + cap]];
       return { week: weekData_(week, user), warnings: [], message: 'Signed up ✓', _w: week, _s: String(slot.slotId) };
     });
     resync_(res, user);
@@ -547,7 +550,7 @@ const ACTIONS = {
   answerRequest(p, user) {
     const res = withLock_(() => {
       const r = regById_(p.id);
-      if (!r || r.status !== 'requested') throw new Error('Request not found');
+      if (!r || r.status !== 'requested' || isPriv_(r.slotId)) throw new Error('Request not found');
       if (!canManageLimit_(r.weekStart, r.slotId, user)) throw new Error('Only the host (or an admin) can answer requests');
       const slot = slotAt_(r.weekStart, r.slotId);
       assertOpen_(r.weekStart, slot);
@@ -573,7 +576,7 @@ const ACTIONS = {
   },
 
   cancel(p, user) {
-    let note = null;
+    let note = null, priv = null;
     const res = withLock_(() => {
       const r = regById_(p.id);
       assertOwner_(r, user);
@@ -584,12 +587,108 @@ const ACTIONS = {
       const facts = [['Member', r.name], ['Session', slot ? slotText_(r.weekStart, slot) : r.slotId]];
       if (lc_(r.email) !== lc_(user.email)) facts.push(['Cancelled by', user.name]);
       if (slot) facts.push(['Seats left', String(Math.max(0, slotCap_(slot) - activeRegs_(r.weekStart, slot.slotId).length))]);
+      if (isPriv_(r.slotId)) { // buổi private: không báo lên channel
+        if (r.status !== 'requested') priv = r;
+        return { week: weekData_(p.weekStart || r.weekStart, user), warnings: [], message: r.status === 'requested' ? 'Request cancelled' : isRoom_(r.slotId) ? 'You left the private room' : 'Private session cancelled' };
+      }
       note = facts;
       if (r.status === 'requested') return { week: weekData_(p.weekStart || r.weekStart, user), warnings: [], message: 'Request cancelled' };
       return { week: weekData_(p.weekStart || r.weekStart, user), warnings: [], message: 'Sign-up cancelled', _w: r.weekStart, _s: String(r.slotId) };
     });
+    if (priv) {
+      privEnded_(priv, user, '', res);
+      res.week = weekData_(p.weekStart || priv.weekStart, user);
+    }
     resync_(res, user);
     if (note) notifyTeams_('cancel', '❌ Sign-up cancelled', note);
+    return res;
+  },
+
+  // Thành viên trong Config.PRIVATE_USERS xin buổi riêng với tutor, cùng giờ với 1 buổi public chưa có ai. Lưu thành 1 đăng ký có slotId = <buổi>-P, status requested.
+  askPrivate(p, user) {
+    let reg = null, slot = null;
+    const res = withLock_(() => {
+      const week = validWeek_(p.weekStart);
+      slot = publicSlot_(week, p.slotId);
+      const no = privBlock_(week, slot, user);
+      if (no) throw new Error(no);
+      if (!tutors_().length) throw new Error('No tutor is set up yet – ask an admin to fill in PRIVATE_TUTOR in the Config sheet');
+      reg = { id: newId_(), weekStart: week, slotId: privId_(slot.slotId), email: lc_(user.email), name: user.name,
+        topic: cleanTopic_(p.topic), status: 'requested', createdAt: stamp_(), updatedAt: stamp_(), approvedBy: '', approvedAt: '' };
+      append_('Registrations', reg);
+      return { week: weekData_(week, user), warnings: [], message: 'Request sent – the tutor will accept or decline it' };
+    });
+    const link = siteLink_(reg.weekStart, slot.slotId);
+    const err = privTell_(tutors_(), 'English Club – ' + user.name + ' asks for a private session',
+      '<p>🔒 <b>' + esc_(user.name) + '</b> asks for a private session with you:</p>' + privWhen_(reg.weekStart, slot, reg.topic) +
+      '<p>' + (link ? '👉 <a href="' + esc_(link) + '"><b>Open English Club</b></a>' : '👉 Open the English Club page') + ' and choose <b>Accept</b> or <b>Decline</b>. Without an answer ' + PRIV_.ANSWER_HOURS + ' hours before the start, the request is declined automatically.</p>');
+    if (err) res.warnings.push('The tutor did not get a Teams message (' + err + ') – your request is still shown to the tutor on this site');
+    return res;
+  },
+
+  // Thành viên tạo phòng riêng cùng giờ với 1 buổi public và chọn người vào. Phòng = đăng ký có slotId <buổi>-R<số>; lời mời nằm ở SessionInvites như rủ bạn.
+  // Cuộc họp Teams chỉ được tạo khi có ít nhất 2 người trong phòng.
+  createRoom(p, user) {
+    const sends = [];
+    let week = '';
+    const res = withLock_(() => {
+      week = validWeek_(p.weekStart);
+      const base = publicSlot_(week, p.slotId), no = roomBlock_(week, base, user);
+      if (no) throw new Error(no);
+      const max = roomMax_(), all = activeMembers_(), to = [];
+      (Array.isArray(p.names) ? p.names : []).forEach(n => {
+        const m = all.filter(x => nameKey_(x.name) === nameKey_(n));
+        if (m.length !== 1) throw new Error('Member not found: ' + String(n).slice(0, 60));
+        if (lc_(m[0].email) !== lc_(user.email) && to.indexOf(m[0]) < 0) to.push(m[0]);
+      });
+      if (!to.length) throw new Error('Choose at least one person');
+      if (to.length > max - 1) throw new Error('You can choose up to ' + (max - 1) + ' people');
+      const busy = to.filter(m => busyAt_(week, '', m.email, base.slotId)).map(m => m.name);
+      if (busy.length) throw new Error(busy.join(', ') + (busy.length > 1 ? ' are' : ' is') + ' not free at this time – please choose somebody else');
+      const n = 1 + rows_('Registrations').filter(r => r.weekStart === week && isRoom_(r.slotId) && baseId_(r.slotId) === String(base.slotId))
+        .reduce((x, r) => Math.max(x, Number(String(r.slotId).match(/-R(\d+)$/)[1])), 0);
+      const id = base.slotId + '-R' + n, topic = cleanTopic_(p.topic), slot = slotAt_(week, id);
+      append_('Registrations', { id: newId_(), weekStart: week, slotId: id, email: lc_(user.email), name: user.name,
+        topic: topic, status: 'pending', createdAt: stamp_(), updatedAt: stamp_(), approvedBy: '', approvedAt: '' });
+      to.forEach(m => {
+        const inv = { id: newId_(), weekStart: week, slotId: id, email: lc_(m.email), name: m.name, invitedBy: lc_(user.email), invitedByName: user.name, status: 'invited', createdAt: stamp_(), updatedAt: stamp_() };
+        append_('SessionInvites', inv);
+        sends.push([inv, m, { label: slot.label, day: DAYS_LONG_[slot.day], date: slotDate_(week, slot.day), start: slot.start, end: slot.end, taken: 1, cap: max, topic: topic, room: true }]);
+      });
+      HAS_ = {};
+      return { week: null, warnings: [], message: 'Private room created – ' + to.length + ' invitation(s) sent' };
+    });
+    const failed = sends.filter(x => sendInvite_(x[0], x[1], user, x[2])).map(x => x[1].name);
+    if (failed.length) res.warnings.push('No Teams message to ' + failed.join(', ') + ' – they see the invitation on this site, but please tell them yourself');
+    res.week = weekData_(week, user);
+    return res;
+  },
+
+  // Tutor / admin trả lời. Accept = có buổi private chạy song song, cuộc họp Teams riêng. Decline = như cũ, người xin chọn buổi khác.
+  answerPrivate(p, user) {
+    if (user.role !== 'admin' && !isTutor_(user.email)) throw new Error('Only the tutor or an admin can do this');
+    let reg = null, slot = null;
+    const res = withLock_(() => {
+      const r = regById_(p.id);
+      if (!r || r.status !== 'requested' || !isOne_(r.slotId)) throw new Error('Request not found');
+      slot = slotAt_(r.weekStart, r.slotId);
+      if (!slot || !isActive_(slot) || slot.off) throw new Error('Session not found');
+      if (p.accept && privStartsIn_(r.weekStart, slot) <= 0) throw new Error('This session has already started');
+      update_('Registrations', r, p.accept ? { status: 'pending', updatedAt: stamp_() } : { status: 'declined', updatedAt: stamp_() });
+      reg = r;
+      return { week: null, warnings: [], message: p.accept ? 'Private session with ' + r.name + ' ✓' : 'Request declined' };
+    });
+    if (p.accept) {
+      let sync = '';
+      try {
+        privFreshMeeting_(reg, user);
+        sync = syncOrSend_(reg.weekStart, String(reg.slotId), user);
+      } catch (e) { sync = 'sending the Teams invite failed (' + String(e.message || e).slice(0, 100) + ')'; }
+      if (sync) res.message += ' · ' + sync;
+    }
+    const err = privTellAnswer_(reg, slot, !!p.accept);
+    if (err) res.warnings.push(reg.name + ' did not get a Teams message (' + err + ') – please tell them yourself');
+    res.week = weekData_(p.weekStart || reg.weekStart, user);
     return res;
   },
 
@@ -607,11 +706,12 @@ const ACTIONS = {
     let note = null;
     const res = withLock_(() => {
       const week = validWeek_(p.weekStart, true);
-      const slot = slotAt_(week, p.slotId);
+      const slot = publicSlot_(week, p.slotId);
       if (!slot || !isActive_(slot) || slot.off) throw new Error('Session not found');
       if (slotEnded_(week, slot)) throw new Error('This session has already ended');
       const m = member_(p.email);
       if (!m || !isActive_(m)) throw new Error('Member not found');
+      timeClash_(week, slot.slotId, m.email, m.name + ' has');
       const regs = activeRegs_(week, slot.slotId);
       if (regs.some(r => lc_(r.email) === lc_(m.email))) throw new Error(m.name + ' is already in this session');
       append_('Registrations', {
@@ -836,7 +936,8 @@ const ACTIONS = {
         ['Changed by', user.name],
       ];
       note.push(['Signed up', people.length ? people.join(', ') : '–']);
-      return { week: weekData_(week, user), warnings: [], message: 'Moved ' + base.label + ' to ' + next.day + ' ' + next.start + '–' + next.end };
+      const priv = rows_('Registrations').filter(r => r.weekStart === week && isPriv_(r.slotId) && baseId_(r.slotId) === id && (r.status === 'pending' || r.status === 'approved')).map(r => r.name);
+      return { week: weekData_(week, user), warnings: priv.length ? ['Private sessions at this time moved too – please tell ' + priv.join(', ') + ' and check the Teams meeting'] : [], message: 'Moved ' + base.label + ' to ' + next.day + ' ' + next.start + '–' + next.end };
     });
     if (note) notifyTeams_('move', '🕒 Session time changed', note);
     return res;
@@ -846,6 +947,7 @@ const ACTIONS = {
   // Đăng ký của buổi đó trong các tuần bị bỏ sẽ bị huỷ. restore = mở lại buổi đã bỏ.
   removeSlot(p, user) {
     let note = null;
+    const privs = [];
     const res = withLock_(() => {
       const week = validWeek_(p.weekStart, true);
       const base = labelled_(week, slotById_(p.slotId));
@@ -877,6 +979,8 @@ const ACTIONS = {
         append_('SlotOverrides', { weekStart: week, slotId: id, scope, day: cur.day, start: cur.start, end: cur.end, off: 'TRUE', updatedBy: lc_(user.email), updatedAt: stamp_() });
         rows_('Registrations').filter(r => String(r.slotId) === id && (scope === 'from' ? r.weekStart >= week : r.weekStart === week) && (r.status === 'pending' || r.status === 'approved'))
           .forEach(r => { update_('Registrations', r, { status: 'cancelled', updatedAt: stamp_() }); cancelled.push(r.name); });
+        rows_('Registrations').filter(r => isPriv_(r.slotId) && baseId_(r.slotId) === id && (scope === 'from' ? r.weekStart >= week : r.weekStart === week) && ['pending', 'approved', 'requested'].indexOf(r.status) >= 0)
+          .forEach(r => { update_('Registrations', r, { status: 'cancelled', updatedAt: stamp_() }); privs.push(r); });
         message = 'Removed ' + base.label + (scope === 'from' ? ' from this week on' : ' for this week') + (cancelled.length ? ' – cancelled ' + cancelled.length + ' sign-up(s)' : '');
         note = [
           ['Session', slotText_(week, cur)],
@@ -887,6 +991,7 @@ const ACTIONS = {
       }
       return { week: weekData_(week, user), warnings: [], message };
     });
+    privs.forEach(r => privEnded_(r, user, 'This session was removed from the calendar.', res));
     if (note) notifyTeams_('move', '🗑 Session removed', note);
     return res;
   },
@@ -1184,12 +1289,13 @@ function meetingBody_(week, s, d, cfg, onlyEmails) {
   const date = slotDate_(week, s.day);
   const regs = d.registrations.filter(r => r.slotId === s.slotId && (r.status === 'pending' || r.status === 'approved'));
   const emails = onlyEmails || regs.map(r => invite(r.email)); // chỉ người đã đăng ký – kể cả buổi All Members
+  if (s.private && !s.room && !onlyEmails && emails.length) tutors_().forEach(t => emails.push(inviteEmail_(t, cfg))); // buổi riêng: người đó + tutor
   const attendees = emails.filter((e, i) => e && emails.indexOf(e) === i);
   if (!attendees.length) return null;
   const topics = regs.map(r => '<li>' + esc_(r.name) + (r.topic ? ': ' + esc_(r.topic) : '') + '</li>').join('');
   return {
     weekStart: week, slotId: s.slotId,
-    subject: name + ' – ' + s.label + ' (' + DAYS_LONG_[s.day] + ' ' + date.slice(8, 10) + '/' + date.slice(5, 7) + ')',
+    subject: name + ' – ' + s.label + (s.private && !s.room && s.who ? ' - ' + plain_(s.who) : '') + ' (' + DAYS_LONG_[s.day] + ' ' + date.slice(8, 10) + '/' + date.slice(5, 7) + ')',
     start: stamp(date, s.start), end: stamp(date, s.end), attendees: attendees.join(';'),
     content: '<p><b>' + esc_(name + ' – ' + s.label) + '</b><br>' + DAYS_LONG_[s.day] + ' ' + date + ' · ' + s.start + '–' + s.end + ' (GMT+7)</p>' + (topics ? '<p>Topics:</p><ul>' + topics + '</ul>' : ''),
   };
@@ -1207,7 +1313,7 @@ function meetingBody_(week, s, d, cfg, onlyEmails) {
 function resync_(res, user) {
   const week = res._w, slotId = res._s;
   delete res._w; delete res._s;
-  if (!week || !slotId || !yes_(cfg_().SYNC_ON_SIGNUP)) return;
+  if (!week || !slotId || !(isPriv_(slotId) || yes_(cfg_().SYNC_ON_SIGNUP))) return;
   let sync = '';
   try { sync = syncOrSend_(week, slotId, user); } catch (e) { sync = ''; console.warn('resync_: ' + e); }
   if (/^Teams invite (updated|sent)/.test(sync)) {
@@ -1233,7 +1339,7 @@ function syncMeeting_(week, slotId, user) {
   const sent = sentMap_(week, {});
   if (!sent[slotId]) return '';
   const d = weekData_(week, Object.assign({}, user, { role: 'admin' }));
-  const s = d.slots.find(x => x.slotId === slotId);
+  const s = d.slots.find(x => x.slotId === slotId) || (isPriv_(slotId) ? slotAt_(week, slotId) : null); // buổi private vừa huỷ không còn trong lịch
   if (!s || slotDate_(week, s.day) + 'T' + s.end <= nowVN_()) return ''; // tới khi buổi kết thúc
   const cfg = cfg_();
   const url = String(cfg.UPDATE_MEETING_FLOW_URL || '').trim();
@@ -1246,6 +1352,7 @@ function syncMeeting_(week, slotId, user) {
   }
   if (!body) return 'nobody is left in this session – cancel the Teams meeting in your calendar if needed';
   body.oldSubject = sent[slotId].subject || body.subject;
+  if (lastLeft && isPriv_(slotId)) body.subject = body.oldSubject;
   let code = 0, note = '';
   try {
     const resp = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true });
@@ -1280,7 +1387,7 @@ function sendMeetings_(week, slotIds, force, user) {
     const date = slotDate_(week, s.day);
     if (date + 'T' + s.end <= nowVN_()) { skipped++; return; } // buổi đã kết thúc
     if (sent[s.slotId] && !force) { skipped++; return; }
-    const body = meetingBody_(week, s, d, cfg);
+    const body = s.room && activeRegs_(week, s.slotId).length < 2 ? null : meetingBody_(week, s, d, cfg); // phòng riêng: chờ có người Join
     if (!body) { empty++; return; }
     let code = 0, note = '';
     try {
@@ -1387,11 +1494,13 @@ function teamsAttendance_(week, slotId, since) {
     (ev.callParticipants || []).forEach(cp => { const u = cp && cp.participant && cp.participant.user; if (u && u.id) ids[u.id] = true; });
   });
   const cfg = cfg_();
+  const coach = isOne_(slotId) ? tutors_().map(t => lc_(t.email)).concat(tutors_().map(t => inviteEmail_(t, cfg))) : []; // buổi riêng: tutor không tính là học viên
   const byEmail = {};
   rows_('Members').forEach(m => { byEmail[lc_(m.email)] = m; byEmail[inviteEmail_(m, cfg)] = m; });
   const present = [], unknown = [];
   Object.keys(ids).forEach(id => {
     const e = idToEmail[id];
+    if (e && coach.indexOf(e) >= 0) return;
     const m = e && byEmail[e];
     if (m) { if (!present.some(x => x.email === lc_(m.email))) present.push({ email: lc_(m.email), name: m.name }); }
     else unknown.push(e || id);
@@ -1557,16 +1666,26 @@ function weekDataNow_(weekStart, user) {
     if (s.off) out.off = s.moved;
     return out;
   }).sort(byTime_);
+  const teaches = isAdmin || isTutor_(user.email);
+  // Buổi private: chỉ người đó và tutor / admin thấy. Phòng riêng: chỉ người trong phòng, người đang được mời và admin
+  const inRoom = {};
+  rows_('Registrations').filter(r => r.weekStart === week && isRoom_(r.slotId) && lc_(r.email) === lc_(user.email) && (r.status === 'pending' || r.status === 'approved')).forEach(r => { inRoom[r.slotId] = true; });
+  invites_(week).filter(x => isRoom_(x.slotId) && lc_(x.email) === lc_(user.email) && x.status === 'invited').forEach(x => { inRoom[x.slotId] = true; });
+  const mineOrAdmin = x => !isPriv_(x.slotId) || isAdmin || (isRoom_(x.slotId) ? !!inRoom[String(x.slotId)] : teaches || lc_(x.email) === lc_(user.email));
   const slots = all.filter(s => !s.off);
+  privSlots_(week, slots, mineOrAdmin).forEach(s => slots.push(s));
+  slots.sort(byTime_);
+  const shown = {};
+  slots.forEach(s => { shown[s.slotId] = true; });
   const removedSlots = isAdmin ? all.filter(s => s.off) : [];
   const managed = {};
   const manages = id => (managed[id] === undefined ? (managed[id] = canManageLimit_(week, id, user)) : managed[id]);
   const regs = rows_('Registrations')
-    .filter(r => r.weekStart === week && r.status !== 'cancelled' && (r.status !== 'declined' || lc_(r.email) === lc_(user.email) || manages(String(r.slotId))))
+    .filter(r => r.weekStart === week && r.status !== 'cancelled' && (!isPriv_(r.slotId) || (mineOrAdmin(r) && shown[String(r.slotId)] && (r.status === 'pending' || r.status === 'approved'))) && (r.status !== 'declined' || lc_(r.email) === lc_(user.email) || manages(String(r.slotId))))
     .map(r => ({ id: r.id, slotId: String(r.slotId), email: lc_(r.email), name: r.name, topic: r.topic, status: r.status, createdAt: r.createdAt }));
   const members = activeMembers_();
   const attendance = rows_('Attendance')
-    .filter(a => a.weekStart === week)
+    .filter(a => a.weekStart === week && mineOrAdmin(a))
     .map(a => ({ slotId: String(a.slotId), email: lc_(a.email), name: a.name, minutes: a.minutes, present: bool_(a.present), source: a.source }));
   return {
     weekStart: week,
@@ -1589,7 +1708,8 @@ function weekDataNow_(weekStart, user) {
     maxInvites: MAX_INVITES,
     invites: invites_(week).filter(x => lc_(x.email) === lc_(user.email) || manages(String(x.slotId)))
       .map(x => ({ id: x.id, slotId: String(x.slotId), name: x.name, by: x.invitedByName, status: x.status, mine: lc_(x.email) === lc_(user.email) })),
-    meetingLinks: meetingLinks_(week),
+    meetingLinks: (links => { Object.keys(links).forEach(id => { if (isPriv_(id) && !shown[id]) delete links[id]; }); return links; })(meetingLinks_(week)),
+    priv: privData_(week, all.filter(s => !s.off), user, cfg, teaches),
     feedback: feedbackFor_(week, user),
     reports: isAdmin ? reportsFor_(week) : [],
     auto: isAdmin ? { mode: lc_(cfg.AUTO_REPORTS) || 'false', rows: rows_('AutoReports').filter(r => r.weekStart === week).map(r => ({ slotId: String(r.slotId), status: lc_(r.status), note: String(r.note || '') })) } : null,
@@ -1598,16 +1718,19 @@ function weekDataNow_(weekStart, user) {
 }
 
 function setStatus_(p, user, status) {
-  const changed = [], resync = {};
+  const changed = [], resync = {}, privs = [];
   const res = withLock_(() => {
     const ids = p.ids || [];
     rows_('Registrations').forEach(r => {
       if (ids.indexOf(r.id) < 0 || r.status === 'cancelled' || r.status === status) return;
+      const priv = isPriv_(r.slotId);
+      if (priv && r.status !== 'pending' && r.status !== 'approved') return; // xin buổi private: chỉ trả lời bằng answerPrivate
       const patch = { status, updatedAt: stamp_() };
       if (status === 'approved') { patch.approvedBy = user.email; patch.approvedAt = stamp_(); }
       // Reject (hoặc duyệt lại 1 sign-up đã reject) đổi danh sách người dự → cập nhật lời mời Teams đã gửi
       if (status === 'rejected' || ['rejected', 'declined', 'requested'].indexOf(r.status) >= 0) resync[r.weekStart + '|' + r.slotId] = true;
       update_('Registrations', r, patch);
+      if (priv) { if (status === 'rejected') { delete resync[r.weekStart + '|' + r.slotId]; privs.push(r); } return; } // không báo lên channel
       const slot = slotAt_(r.weekStart, r.slotId);
       changed.push([r.name, slot ? slotText_(r.weekStart, slot) : r.slotId]);
     });
@@ -1622,6 +1745,8 @@ function setStatus_(p, user, status) {
     try { sync = syncOrSend_(parts[0], parts[1], user); } catch (e) { sync = 'updating the Teams invite failed (' + String(e.message || e).slice(0, 100) + ')'; }
     if (sync && notes.indexOf(sync) < 0) notes.push(sync);
   });
+  privs.forEach(r => privEnded_(r, user, '', res));
+  if (privs.length) res.week = weekData_(p.weekStart, user);
   if (notes.length) { res.message += ' · ' + notes.join(' · '); res.week = weekData_(p.weekStart, user); }
   if (changed.length) {
     const approved = status === 'approved';
@@ -1689,6 +1814,7 @@ function buildReview_(month) {
   const min = Number(cfg_().MIN_PER_WEEK || 2);
   const slots = {};
   rows_('Slots').forEach(s => { slots[String(s.slotId)] = s; });
+  rows_('Registrations').filter(r => isPriv_(r.slotId) && slots[baseId_(r.slotId)]).forEach(r => { slots[String(r.slotId)] = slots[baseId_(r.slotId)]; }); // buổi private / phòng riêng tính như buổi thường
   const ovs = overrides_();
   const at = (week, slotId) => effSlot_(slots[slotId], week, ovs);
   const inMonth = (week, slotId) => slots[slotId] && slotDate_(week, at(week, slotId).day).slice(0, 7) === month;
@@ -1785,7 +1911,7 @@ function fbOut_(f, extra) {
 
 function slotLabel_(f) {
   let s = null;
-  try { s = slotById_(f.slotId) ? slotAt_(f.weekStart, f.slotId) : null; } catch (e) { s = null; }
+  try { s = slotById_(baseId_(f.slotId)) ? slotAt_(f.weekStart, f.slotId) : null; } catch (e) { s = null; }
   if (!s) return { label: String(f.slotId), date: f.weekStart };
   return { label: s.label, day: s.day, start: s.start, date: slotDate_(f.weekStart, String(s.day).toUpperCase()) };
 }
@@ -1834,7 +1960,7 @@ function progressData_(week, weeks) {
         weekStart: w,
         signedUp: regs.filter(r => r.weekStart === w && lc_(r.email) === e).map(r => String(r.slotId)),
         present: att.filter(a => a.weekStart === w && lc_(a.email) === e && bool_(a.present)).map(a => String(a.slotId)),
-        feedback: fbs.filter(f => f.weekStart === w && lc_(f.email) === e).map(f => fbOut_(f, { label: labels[w][String(f.slotId)] || String(f.slotId) })),
+        feedback: fbs.filter(f => f.weekStart === w && lc_(f.email) === e).map(f => fbOut_(f, { label: labels[w][String(f.slotId)] || (isPriv_(f.slotId) && labels[w][baseId_(f.slotId)] ? labels[w][baseId_(f.slotId)] + privTag_(f.slotId) : String(f.slotId)) })),
         note: (notes.filter(x => x.weekStart === w && lc_(x.email) === e).map(progressOut_)[0]) || null,
       });
     }
@@ -1848,7 +1974,7 @@ function inviteHtml_(to, user, info, url) {
   const d = info.date.split('-');
   return '<h3>📩 You are invited to practise English!</h3>' +
     '<p>Hi ' + esc_(firstName_(to.name)) + ',</p>' +
-    '<p><b>' + esc_(user.name) + '</b> would like you to join this English Club session:</p>' +
+    '<p><b>' + esc_(user.name) + '</b> would like you to join ' + (info.room ? 'a <b>private room</b> (only for invited people)' : 'this English Club session') + ':</p>' +
     '<blockquote>📅 <b>' + info.day + ' ' + d[2] + '/' + d[1] + '/' + d[0] + '</b><br>⏰ ' + info.start + '–' + info.end + ' (GMT+7) · session ' + esc_(info.label) +
     '<br>👥 ' + info.taken + '/' + info.cap + ' signed up' + (info.topic ? '<br>💬 Topic: ' + esc_(info.topic) : '') + '</blockquote>' +
     '<p>' + (url ? '👉 <a href="' + esc_(url) + '"><b>Open the session</b></a>' : '👉 Open the English Club page') + ' and choose <b>Join</b> or <b>No, thanks</b>.</p>' +
@@ -1981,6 +2107,7 @@ function assertOpen_(week, slot) {
 
 function assertOwner_(r, user) {
   if (!r) throw new Error('Sign-up not found');
+  if (isOne_(r.slotId) && isTutor_(user.email)) return; // tutor huỷ được buổi riêng của mình
   if (lc_(r.email) !== lc_(user.email) && user.role !== 'admin') throw new Error('Not allowed');
   if (r.status === 'approved' && user.role !== 'admin') throw new Error('This sign-up is approved and locked – ask an admin to change it');
 }
@@ -2177,6 +2304,7 @@ function slotCap_(s, cfg) {
 }
 
 function slotAt_(week, id) {
+  if (isPriv_(id)) { const b = slotAt_(week, baseId_(id)); return b ? privSlot_(b, isRoom_(id) ? host_(week, id) : null, String(id)) : b; }
   return readOnce_(() => effSlot_(labelled_(week, slotById_(id)), week, overrides_()));
 }
 
@@ -2232,6 +2360,227 @@ function byTime_(a, b) {
 
 function regById_(id) {
   return rows_('Registrations').find(r => r.id === id);
+}
+
+/* ---------- buổi riêng với tutor (private) ----------
+ * Đăng ký có slotId = <slotId buổi public>-P: requested = đang chờ tutor, pending/approved = có buổi private, declined = tutor từ chối / hết hạn.
+ * Buổi private không có trong sheet Slots: nó lấy ngày giờ của buổi public và chỉ hiện với người đó và tutor / admin. */
+const PRIV_ = { ASK_HOURS: 3, ANSWER_HOURS: 2, PER_WEEK: 1 }; // xin trước ít nhất 3 tiếng; tutor không trả lời trước giờ học 2 tiếng thì tự từ chối
+
+function isPriv_(id) { return /-(P|R\d+)$/.test(String(id)); } // buổi riêng với tutor hoặc phòng riêng
+function isOne_(id) { return /-P$/.test(String(id)); }           // buổi riêng với tutor
+function isRoom_(id) { return /-R\d+$/.test(String(id)); }       // phòng riêng do thành viên tạo
+function privTag_(id) { return isRoom_(id) ? ' Room ' + String(id).match(/\d+$/)[0] : ' Private'; }
+function privId_(id) { return String(id) + '-P'; }
+function baseId_(id) { return String(id).replace(/-(P|R\d+)$/, ''); }
+function plain_(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D'); }
+
+/** Tutor của buổi riêng theo Config.PRIVATE_TUTOR (tên hoặc email); trống = người có role tutor trong Members. */
+function tutors_() {
+  const members = rows_('Members').filter(m => m.email && isActive_(m)), cfg = cfg_();
+  const keys = String(cfg.PRIVATE_TUTOR || '').split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+  if (!keys.length) return members.filter(m => lc_(m.role) === 'tutor').slice(0, 1);
+  return keys.map(k => members.find(m => nameKey_(m.name) === nameKey_(k) || lc_(m.email) === lc_(k) || inviteEmail_(m, cfg) === lc_(k)) || (k.indexOf('@') > 0 ? { email: k, name: k } : null)).filter(Boolean).slice(0, 1); // chỉ 1 tutor
+}
+function isTutor_(email) { return tutors_().some(t => lc_(t.email) === lc_(email)); }
+
+function publicSlot_(week, id) {
+  if (isPriv_(id)) throw new Error('This is a private session');
+  return slotAt_(week, id);
+}
+
+function privSlot_(base, reg, id) {
+  id = id || privId_(base.slotId);
+  return Object.assign({}, base, { slotId: id, label: base.label + privTag_(id), capacity: isRoom_(id) ? roomMax_() : 1, private: true, room: isRoom_(id), who: reg ? reg.name : '' });
+}
+
+/** Các buổi private của tuần (đã được tutor nhận), từ danh sách buổi public đã tính ngày giờ. */
+function privSlots_(week, slots, filter) {
+  const seen = {};
+  return rows_('Registrations').filter(r => r.weekStart === week && isPriv_(r.slotId) && (r.status === 'pending' || r.status === 'approved') && (!filter || filter(r)))
+    .filter(r => (seen[r.slotId] ? false : (seen[r.slotId] = true)))
+    .map(r => { const b = slots.find(s => String(s.slotId) === baseId_(r.slotId)); return b ? privSlot_(b, host_(week, r.slotId), String(r.slotId)) : null; }).filter(Boolean);
+}
+
+function privAllowed_(user, cfg) {
+  if (!yes_(cfg.PRIVATE_SESSIONS)) return false;
+  return String(cfg.PRIVATE_USERS || '').split(/[,;\n]/).map(nameKey_).filter(Boolean).some(k => k === nameKey_(user.name) || k === lc_(user.email));
+}
+
+/** Còn bao nhiêu tiếng nữa buổi bắt đầu (âm = đã bắt đầu). */
+function privStartsIn_(week, slot) {
+  const ms = s => new Date(s + ':00+07:00').getTime();
+  return (ms(slotDate_(week, String(slot.day).toUpperCase()) + 'T' + hhmm_(slot.start)) - ms(nowVN_())) / 3600000;
+}
+
+function privRegs_(week) {
+  return rows_('Registrations').filter(r => r.weekStart === week && isOne_(r.slotId));
+}
+
+/** Vì sao người này không xin được buổi private ở buổi này; '' = xin được. */
+function privBlock_(week, slot, user) {
+  if (!privAllowed_(user, cfg_()) || isTutor_(user.email)) return 'Private sessions are not available for you';
+  if (!slot || !isActive_(slot) || slot.off || slot.type === 'all' || /review/i.test(String(slot.label))) return 'You cannot ask for a private session here';
+  if (privStartsIn_(week, slot) < PRIV_.ASK_HOURS) return 'Please ask at least ' + PRIV_.ASK_HOURS + ' hours before the session starts';
+  if (activeRegs_(week, slot.slotId).length) return 'Somebody has already signed up for this session – please pick an empty one';
+  const me = lc_(user.email), all = privRegs_(week), open = r => ['requested', 'pending', 'approved'].indexOf(r.status) >= 0;
+  if (all.filter(r => lc_(r.email) === me && open(r)).length >= PRIV_.PER_WEEK) return 'You can have ' + PRIV_.PER_WEEK + ' private session per week';
+  if (busyAt_(week, '', me, slot.slotId)) return 'You already have a session at this time';
+  const here = all.filter(r => String(r.slotId) === privId_(slot.slotId));
+  if (here.some(r => lc_(r.email) === me && r.status === 'declined') || here.some(open)) return 'The tutor is not available for a private session at this time – please pick another one';
+  return '';
+}
+
+/** Người này đã có (hoặc đang xin) buổi khác cùng giờ: public, private hoặc phòng riêng. slotId = buổi đang xét (bỏ qua), base = buổi public cùng giờ. */
+function busyAt_(week, slotId, email, base) {
+  base = String(base || baseId_(slotId));
+  return rows_('Registrations').some(r => r.weekStart === week && baseId_(r.slotId) === base && String(r.slotId) !== String(slotId) && lc_(r.email) === lc_(email) && ['requested', 'pending', 'approved'].indexOf(r.status) >= 0);
+}
+
+/** Không cho 1 người vào 2 buổi cùng giờ. */
+function timeClash_(week, slotId, email, who) {
+  if (busyAt_(week, slotId, email)) {
+    throw new Error(who + ' another session (or a request for one) at this time – cancel that first');
+  }
+}
+
+/** Phần private của weekData_: ask = buổi xin được, mine = đơn đang chờ / bị từ chối của mình, requests = đơn chờ trả lời (chỉ tutor và admin). */
+function privData_(week, slots, user, cfg, teaches) {
+  const all = privRegs_(week), me = lc_(user.email);
+  const out = r => ({ id: r.id, slotId: baseId_(r.slotId), name: r.name, topic: r.topic, status: r.status });
+  // Báo từ chối tự ẩn khi người đó đã đăng ký / xin buổi khác sau đó
+  const later = r => rows_('Registrations').some(x => x.weekStart === week && lc_(x.email) === me && x.id !== r.id && x.status !== 'cancelled' && String(x.createdAt) >= String(r.updatedAt));
+  let max = '';
+  try { validWeek_(week); } catch (e) { max = 'closed'; }
+  return {
+    ask: max || !privAllowed_(user, cfg) ? [] : slots.filter(s => !privBlock_(week, s, user)).map(s => String(s.slotId)),
+    mine: all.filter(r => lc_(r.email) === me && (r.status === 'requested' || (r.status === 'declined' && !later(r)))).map(out),
+    tutor: isTutor_(user.email),
+    rooms: max || !roomAllowed_(user, cfg) ? [] : slots.filter(s => !roomBlock_(week, s, user)).map(s => String(s.slotId)),
+    roomMax: roomMax_(),
+    requests: teaches ? all.filter(r => r.status === 'requested').map(out) : [],
+  };
+}
+
+/* ----- phòng riêng do thành viên tạo ----- */
+function roomMax_() { return Math.max(2, Math.floor(Number(cfg_().PRIVATE_ROOM_MAX)) || 4); }
+
+function roomAllowed_(user, cfg) {
+  if (!yes_(cfg.PRIVATE_ROOMS)) return false;
+  const list = String(cfg.PRIVATE_ROOM_USERS || '').split(/[,;\n]/).map(nameKey_).filter(Boolean);
+  return !list.length || list.some(k => k === nameKey_(user.name) || k === lc_(user.email));
+}
+
+/** Vì sao người này không tạo được phòng riêng cùng giờ với buổi này; '' = tạo được. */
+function roomBlock_(week, slot, user) {
+  if (!roomAllowed_(user, cfg_())) return 'Private rooms are not available for you';
+  if (!slot || !isActive_(slot) || slot.off || slot.type === 'all' || /review/i.test(String(slot.label))) return 'You cannot create a private room here';
+  if (privStartsIn_(week, slot) < PRIV_.ASK_HOURS) return 'Please create the room at least ' + PRIV_.ASK_HOURS + ' hours before the session starts';
+  if (busyAt_(week, '', user.email, slot.slotId)) return 'You already have a session at this time';
+  const first = {};
+  rows_('Registrations').filter(r => r.weekStart === week && isRoom_(r.slotId)).forEach(r => { if (!first[r.slotId] || String(r.createdAt) < String(first[r.slotId].createdAt)) first[r.slotId] = r; });
+  const mine = Object.keys(first).filter(id => lc_(first[id].email) === lc_(user.email) && activeRegs_(week, id).length);
+  return mine.length >= PRIV_.PER_WEEK ? 'You can create ' + PRIV_.PER_WEEK + ' private room per week' : '';
+}
+
+/** Gửi tin Teams cho 1 lời mời đã lưu và ghi kết quả vào cột message. Không ném lỗi: trả về lỗi hoặc ''. Lỗi thì lời mời vẫn hiện trên web. */
+function sendInvite_(inv, to, user, info) {
+  let err = '';
+  try {
+    const cfg = cfg_();
+    sendTeamsMessage_(inviteEmail_(to, cfg), 'English Club – ' + user.name + ' invites you to a ' + (info.room ? 'private room' : 'session'), inviteHtml_(to, user, info, siteLink_(inv.weekStart, inv.slotId)), cfg, cfg.INVITE_FLOW_URL);
+  } catch (e) { err = String(e.message || e).slice(0, 100); }
+  try {
+    withLock_(() => { const row = invites_(inv.weekStart).find(x => x.id === inv.id); if (row) update_('SessionInvites', row, { message: err ? 'failed: ' + err : 'sent' }); });
+  } catch (e) { console.warn('sendInvite_: ' + e); }
+  return err;
+}
+
+function siteLink_(week, slotId) {
+  const link = String(cfg_().SITE_URL || '').trim().replace(/#.*$/, '');
+  return /^https:\/\//.test(link) ? link + '#' + week + '/' + encodeURIComponent(slotId) : '';
+}
+
+function privWhen_(week, slot, topic) {
+  const d = slotDate_(week, slot.day).split('-');
+  return '<blockquote>📅 <b>' + DAYS_LONG_[slot.day] + ' ' + d[2] + '/' + d[1] + '/' + d[0] + '</b><br>⏰ ' + slot.start + '–' + slot.end + ' (GMT+7)' + (topic ? '<br>💬 Topic: ' + esc_(topic) : '') + '</blockquote>';
+}
+
+/** Gửi 1 tin Teams riêng cho từng người. Không ném lỗi: trả về lỗi đầu tiên hoặc ''. */
+function privTell_(people, subject, html) {
+  const cfg = cfg_();
+  let err = '';
+  people.forEach(m => {
+    try { sendTeamsMessage_(inviteEmail_(m, cfg), subject, html + '<p><i>Sent automatically by English Club.</i></p>', cfg, cfg.INVITE_FLOW_URL); } catch (e) { err = err || String(e.message || e).slice(0, 100); }
+  });
+  return err;
+}
+
+function privTellAnswer_(reg, slot, accepted, late) {
+  const m = member_(reg.email), link = siteLink_(reg.weekStart, baseId_(reg.slotId));
+  if (!m) return 'member not found';
+  const site = link ? '<a href="' + esc_(link) + '">English Club</a>' : 'the English Club page';
+  return privTell_([m], 'English Club – your private session', '<p>Hi ' + esc_(firstName_(reg.name)) + ',</p>' + (accepted
+    ? '<p>✅ The tutor accepted your private session:</p>' + privWhen_(reg.weekStart, slot, reg.topic) + '<p>You get a separate Teams invitation, only for you and the tutor.</p>'
+    : '<p>' + (late ? 'The tutor could not answer your request for a private session in time:' : 'The tutor can\'t do a private session at this time:') + '</p>' + privWhen_(reg.weekStart, slot, '') + '<p>Please choose another session on ' + site + ', or join the public one at the same time.</p>'));
+}
+
+/** Buổi private trước đó cùng giờ là của người khác: coi như chưa gửi, để người mới có cuộc họp (và link) riêng. */
+function privFreshMeeting_(reg, user) {
+  const id = String(reg.slotId), old = sentMap_(reg.weekStart, {})[id];
+  if (!old || String(old.subject).indexOf(' - ' + plain_(reg.name) + ' (') >= 0) return;
+  withLock_(() => append_('Meetings', { weekStart: reg.weekStart, slotId: id, subject: old.subject, start: old.start, end: old.end, attendees: '',
+    sentAt: "'" + stamp_().slice(0, 16), sentBy: user.name, status: 'reset', note: 'Private session of another member' }));
+}
+
+/** Buổi private bị huỷ (bởi thành viên hoặc admin): gỡ người dự khỏi cuộc họp Teams, báo cho bên kia. reg = dòng trước khi huỷ. */
+function privEnded_(reg, user, why, res) {
+  const slot = slotAt_(reg.weekStart, reg.slotId);
+  if (!slot || slotEnded_(reg.weekStart, slot)) return;
+  if (reg.status !== 'requested') {
+    let sync = '';
+    try { sync = syncOrSend_(reg.weekStart, String(reg.slotId), user); } catch (e) { sync = 'updating the Teams invite failed (' + String(e.message || e).slice(0, 100) + ')'; }
+    if (sync) res.message += ' · ' + sync;
+  }
+  const own = lc_(reg.email) === lc_(user.email), m = member_(reg.email);
+  if (isRoom_(reg.slotId) && own) { // rời phòng: báo người còn lại
+    const rest = activeRegs_(reg.weekStart, reg.slotId).map(r => member_(r.email)).filter(Boolean);
+    const e = privTell_(rest, 'English Club – ' + reg.name + ' left the private room', '<p><b>' + esc_(reg.name) + '</b> left your private room:</p>' + privWhen_(reg.weekStart, slot, ''));
+    if (e) res.warnings.push('The other people in the room did not get a Teams message (' + e + ')');
+    return;
+  }
+  const err = privTell_(own ? tutors_() : m ? [m] : [], 'English Club – private session cancelled',
+    '<p>❌ ' + (own ? '<b>' + esc_(reg.name) + '</b> cancelled the private session with you:' : 'Your ' + (isRoom_(reg.slotId) ? 'place in a private room' : 'private session') + ' was cancelled:') + '</p>' + privWhen_(reg.weekStart, slot, '') + (why ? '<p>' + esc_(why) + '</p>' : ''));
+  if (err) res.warnings.push('The Teams message about the private session was not sent (' + err + ')');
+}
+
+/** Chạy trong sendBeforeJob (15 phút/lần): đơn chưa được trả lời trước giờ học ANSWER_HOURS tiếng thì tự từ chối và báo người xin. */
+function privExpire_() {
+  const cur = mondayOf_(todayVN_());
+  [cur, addDays_(cur, 7)].forEach(week => {
+    roomExpire_(week);
+    if (!privRegs_(week).some(r => r.status === 'requested')) return;
+    const late = withLock_(() => privRegs_(week).filter(r => r.status === 'requested').filter(r => {
+      const slot = slotAt_(week, r.slotId);
+      if (slot && privStartsIn_(week, slot) > PRIV_.ANSWER_HOURS) return false;
+      update_('Registrations', r, { status: 'declined', updatedAt: stamp_() });
+      return !!slot;
+    }));
+    late.forEach(r => privTellAnswer_(r, slotAt_(week, r.slotId), false, true));
+  });
+}
+
+/** Phòng riêng chỉ có 1 người trước giờ học ANSWER_HOURS tiếng: huỷ phòng, gỡ lời mời Teams (nếu đã gửi) và báo người đó. */
+function roomExpire_(week) {
+  const alone = () => rows_('Registrations').filter(r => r.weekStart === week && isRoom_(r.slotId) && (r.status === 'pending' || r.status === 'approved') && activeRegs_(week, r.slotId).length === 1);
+  if (!alone().length) return;
+  const sys = { name: 'Auto (private room)', email: 'system', role: 'admin' };
+  withLock_(() => alone().filter(r => {
+    const slot = slotAt_(week, r.slotId), h = slot ? privStartsIn_(week, slot) : -1;
+    if (!(h > 0 && h <= PRIV_.ANSWER_HOURS)) return false;
+    update_('Registrations', r, { status: 'cancelled', updatedAt: stamp_() });
+    return true;
+  })).forEach(r => privEnded_(r, sys, 'Nobody else is in the room. You can still join a public session.', { message: '', warnings: [] }));
 }
 
 const MAX_INVITES = 5; // số người tối đa host rủ cho 1 buổi trong 1 tuần

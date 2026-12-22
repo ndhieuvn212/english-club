@@ -184,6 +184,14 @@
   const myInvite = id => (myReg(id) && myReg(id).status !== 'requested' ? null : invitesOf(id).find(x => x.mine && x.status === 'invited') || null);
   const activeRegs = id => S.data.registrations.filter(r => r.slotId === id && (r.status === 'pending' || r.status === 'approved'));
   const myReg = id => S.data.registrations.find(r => r.slotId === id && r.email === S.user.email && r.status !== 'rejected' && r.status !== 'declined');
+  // Private sessions with the tutor: a second session at the same time (slotId "<session>-P"), only for that member and the tutor
+  const priv = () => S.data.priv || { ask: [], mine: [], requests: [] };
+  const privMine = id => priv().mine.find(x => x.slotId === id) || null;
+  const privWaits = id => priv().requests.some(x => x.slotId === id) || (privMine(id) || {}).status === 'requested';
+  // Everything at the same time as this session: the public one, private sessions ("<id>-P") and private rooms ("<id>-R1") – shown side by side
+  const baseOf = id => String(id).replace(/-(P|R\d+)$/, '');
+  const twins = s => S.data.slots.filter(x => baseOf(x.slotId) === baseOf(s.slotId)).sort((a, b) => (a.private ? 1 : 0) - (b.private ? 1 : 0));
+  const privTwin = s => twins(s).length > 1;
   const smallSlotIds = () => S.data.slots.filter(s => s.type === 'small').map(s => s.slotId);
 
   function weekOpen() {
@@ -500,6 +508,7 @@
         <span><i class="sw full"></i>Full</span>
         ${d.slots.some(s => s.type === 'all') ? '<span><i class="sw all"></i>All Members</span>' : ''}
         ${isTutor() ? '' : '<span><i class="sw mine"></i>Your sessions</span><span><i class="sw asked"></i>Waiting for approval</span>'}
+        ${d.slots.some(s => s.private) ? '<span><i class="sw private"></i>🔒 Private</span>' : ''}
         ${(d.holidays || []).length ? '<span><i class="sw holiday"></i>Public holiday</span>' : ''}
       </div>
       <div class="cal-scroll">
@@ -541,9 +550,12 @@
     const n = activeRegs(s.slotId).length, cap = s.capacity;
     const mine = myReg(s.slotId);
     const dots = cap <= 8 ? Array.from({ length: cap }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('') : '';
+    if (s.private) return `<button class="ag-slot private ${!past && myInvite(s.slotId) ? 'asked' : ''} ${past ? 'past' : ''}" data-act="open" data-slot="${s.slotId}">
+      <span class="ag-time">${s.start}<small>${s.end}</small></span>
+      <span class="ag-main"><b>${!past && myInvite(s.slotId) ? '📩' : '🔒'} ${esc(s.label)}</b><small>${esc(s.who)}${s.room ? ` · ${n}/${cap}` : ' + tutor'}</small></span><span class="ag-go">›</span></button>`;
     return `<button class="ag-slot ${level(n, cap)} ${s.type === 'all' ? 'all' : ''} ${mine ? (mine.status === 'requested' ? 'asked' : 'mine') : ''} ${past ? 'past' : ''}" data-act="open" data-slot="${s.slotId}">
       <span class="ag-time">${s.start}<small>${s.end}</small></span>
-      <span class="ag-main"><b>${esc(s.label)}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : mine.status === 'requested' ? '⏳' : '✓'}</span>` : ''}${!past && myInvite(s.slotId) ? ' 📩' : ''}</b>
+      <span class="ag-main"><b>${esc(s.label)}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : mine.status === 'requested' ? '⏳' : '✓'}</span>` : ''}${!past && myInvite(s.slotId) ? ' 📩' : ''}${!past && privWaits(s.slotId) ? ' 🔒⏳' : ''}</b>
         <small><span class="dots">${dots}</span>${n}/${cap}${n >= cap ? ' · Full' : ''}</small></span>
       <span class="ag-go">›</span></button>`;
   }
@@ -622,19 +634,26 @@
       const n = S.data.registrations.filter(r => r.slotId === s.slotId && r.status === 'requested').length;
       return n ? `<div class="todo-bar"><span>🙋 ${n} ${n === 1 ? 'person is' : 'people are'} asking to join ${when(s)}</span><button class="btn sm primary" data-act="open" data-slot="${s.slotId}">Answer</button></div>` : '';
     });
-    return inv.concat(req).join('');
+    const pr = open.map(s => {
+      const m = privMine(s.slotId);
+      return priv().requests.filter(x => x.slotId === s.slotId).map(x => `<div class="todo-bar private"><span>🔒 <b>${esc(x.name)}</b> asks for a private session with the tutor · ${when(s)}${x.topic ? `<br><span class="muted small">Topic: ${esc(x.topic)}</span>` : ''}</span><span class="row">
+        <button class="btn sm ok" data-act="answer-priv" data-accept="1" data-id="${x.id}">Accept</button>
+        <button class="btn sm danger" data-act="answer-priv" data-id="${x.id}">Decline</button></span></div>`).join('')
+        + (m && m.status === 'declined' ? `<div class="todo-bar no"><span>The tutor can&rsquo;t do a private session on ${when(s)}. Please choose another session, or join the public one.</span><button class="btn sm primary" data-act="open" data-slot="${s.slotId}">Open the public session</button></div>` : '');
+    });
+    return inv.concat(req, pr).join('');
   }
 
   // Host tools in the session window: Open / Ask first, and invite a friend
   function hostBox(s, active) {
-    const id = s.slotId, ask = askFirst(id), inv = invitesOf(id), max = S.data.maxInvites || 5;
+    const id = s.slotId, ask = askFirst(id), inv = invitesOf(id), max = (S.data.maxInvites || 5) + (s.room ? s.capacity : 0);
     const inSlot = new Set(active.map(r => r.name)), asked = new Set(inv.map(x => x.name));
     const names = (S.data.names || []).filter(n => n !== S.user.name && !inSlot.has(n) && !asked.has(n)).sort((a, b) => a.localeCompare(b, 'vi'));
     const st = x => (inSlot.has(x.name) || x.status === 'joined' ? ['approved', '✓ joined'] : x.status === 'declined' ? ['', 'No, thanks'] : ['pending', '⏳ waiting']);
     const mode = (v, icon, t, d) => `<button class="mode ${ask === v ? 'on' : ''}" aria-pressed="${ask === v}" data-act="set-mode" data-ask="${v ? 1 : ''}" data-slot="${id}"><b>${icon} ${t}</b><small>${d}</small></button>`;
     return `<div class="host-box">
-      <h4>${isAdmin() ? 'Who can join' : '⭐ You are the host – who can join?'}</h4>
-      <div class="modes">${mode(false, '🟢', 'Open', 'Anyone can join')}${mode(true, '✋', 'Ask first', 'You accept or decline')}</div>
+      ${s.room ? '' : `<h4>${isAdmin() ? 'Who can join' : '⭐ You are the host – who can join?'}</h4>
+      <div class="modes">${mode(false, '🟢', 'Open', 'Anyone can join')}${mode(true, '✋', 'Ask first', 'You accept or decline')}</div>`}
       <h4>Invite a friend</h4>
       ${active.length >= s.capacity ? '<p class="muted small">This session is full.</p>' : inv.length >= max ? `<p class="muted small">You have invited ${max} people – that is the maximum for one session.</p>` : `<div class="row">
         <select id="invite-name" aria-label="Friend to invite"><option value="">➕ Choose a member…</option>${names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select>
@@ -644,20 +663,38 @@
     </div>`;
   }
 
+  // Private room: pick several members, they are invited; runs next to the public session
+  function roomBox(s) {
+    const max = (priv().roomMax || 4) - 1, pick = S.pick && S.pick.slot === s.slotId ? S.pick.names : [];
+    const names = (S.data.names || []).filter(x => x !== S.user.name).sort((a, b) => a.localeCompare(b, 'vi'));
+    return `<details class="me-box private" ${pick.length ? 'open' : ''}>
+      <summary><b>🔒 Or: create a private room</b></summary>
+      <p class="muted small">Choose up to ${max} ${max === 1 ? 'person' : 'people'}. Only they can see and join the room – no approval needed. It runs at the same time as the public session, with its own Teams meeting. One room per week.</p>
+      <div class="pick-list">${names.map(x => `<label class="chip"><input type="checkbox" data-act="room-pick" data-slot="${s.slotId}" value="${esc(x)}" ${pick.includes(x) ? 'checked' : ''}> ${esc(x)}</label>`).join('')}</div>
+      <button class="btn private block" data-act="create-room" data-slot="${s.slotId}">Create the room and invite${pick.length ? ` (${pick.length})` : ''}</button>
+    </details>`;
+  }
+
   function slotBlock(s, H0) {
     const top = (toMin(s.start) - H0 * 60) / 60 * ROW;
     const h = (toMin(s.end) - toMin(s.start)) / 60 * ROW;
     const past = isEnded(s);
-    const style = `top:${top + 2}px;height:${h - 4}px`;
-    const drag = isAdmin() && !isPast(s) ? 'drag' : '';
+    const tw = twins(s);
+    const style = `top:${top + 2}px;height:${h - 4}px` + (tw.length > 1 ? `;left:calc(${tw.indexOf(s) * 100 / tw.length}% + 2px);right:calc(${100 - (tw.indexOf(s) + 1) * 100 / tw.length}% + 2px)` : '');
+    const drag = isAdmin() && !isPast(s) && !s.private ? 'drag' : '';
     const rz = drag ? '<span class="rz" aria-hidden="true"></span>' : '';
     const n = activeRegs(s.slotId).length, cap = effCap(s), lim = limitOf(s.slotId);
     const lv = level(n, cap);
     const mine = myReg(s.slotId);
+    if (s.private) {
+      const inv = !past && myInvite(s.slotId), who = esc(String(s.who || '').split(/\s+/).pop());
+      return `<button class="slot private ${inv ? 'asked' : ''} ${past ? 'past' : ''}" style="${style}" data-act="open" data-slot="${s.slotId}" title="${esc(s.label)} · ${s.start}–${s.end} · ${esc(s.who)}${s.room ? `, ${n}/${s.capacity}` : ' + tutor'}">
+      <span class="s-title">${inv ? '📩' : '🔒'} ${s.room ? 'Room' : mine ? 'Private' : who}</span><span class="s-meta">${s.room ? `${who} · 👤 ${n}` : s.start}</span></button>`;
+    }
     return `<button class="slot ${lv} ${s.type === 'all' ? 'all' : ''} ${mine ? (mine.status === 'requested' ? 'asked' : 'mine') : ''} ${past ? 'past' : ''} ${drag}" style="${style}" data-act="open" data-slot="${s.slotId}"
         title="${esc(s.label)} · ${s.start}–${s.end} · ${n}/${cap} registered${n >= cap ? ' (full)' : ''}${lim ? ' · limit ' + lim.limit + ' set by ' + esc(lim.setByName) : ''}">
-      <span class="s-title">${esc(s.label)}${movedBadge(s)}${joinUrl(s.slotId) ? ' <span title="Teams meeting ready">🎥</span>' : ''}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : mine.status === 'requested' ? '⏳' : '✓'}</span>` : ''}${!past && myInvite(s.slotId) ? ' <span title="You are invited">📩</span>' : ''}</span>
-      <span class="s-meta"><span class="s-time">${s.start}–${s.end}</span>${n ? ` · <span class="s-count">👤 ${n}</span>` : ''}</span>${rz}
+      <span class="s-title">${esc(s.label)}${movedBadge(s)}${joinUrl(s.slotId) ? ' <span title="Teams meeting ready">🎥</span>' : ''}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : mine.status === 'requested' ? '⏳' : '✓'}</span>` : ''}${!past && myInvite(s.slotId) ? ' <span title="You are invited">📩</span>' : ''}${!past && privWaits(s.slotId) ? ' <span title="Private session: waiting for the tutor">🔒⏳</span>' : ''}</span>
+      <span class="s-meta"><span class="s-time">${s.start}${privTwin(s) ? '' : '–' + s.end}</span>${n ? ` · <span class="s-count">👤 ${n}</span>` : ''}</span>${rz}
     </button>`;
   }
 
@@ -699,9 +736,18 @@
       </li>`).join('') : '<li class="muted">Nobody has signed up yet – be the first!</li>';
 
     const host = hostOf(s.slotId), hostName = host ? host.name : '', needAsk = (lim && n >= cap) || (askFirst(s.slotId) && n > 0 && n < s.capacity);
-    const invited = myInvite(s.slotId);
+    const invited = myInvite(s.slotId), pm = privMine(s.slotId);
     let me;
-    if (invited && !past && weekOpen()) {
+    if (s.private && !mine && !invited) {
+      me = priv().tutor && !isAdmin() && !past && active[0] ? `<div class="me-box private"><p class="muted small">You are the tutor of this session.</p><button class="btn danger ghost" data-act="cancel-priv" data-id="${active[0].id}">Cancel this private session</button></div>` : '';
+    } else if (pm && pm.status === 'requested') {
+      me = `
+        <div class="me-box private">
+          <h4>🔒⏳ Waiting for the tutor</h4>
+          <p class="muted small">You asked for a private session at this time. If the tutor does not answer 2 hours before the start, the request is declined automatically. The public session stays open for everyone else.</p>
+          <button class="btn danger ghost" data-act="cancel-reg" data-priv="1" data-id="${pm.id}">Cancel request</button>
+        </div>`;
+    } else if (invited && !past && weekOpen()) {
       me = `
         <div class="me-box">
           <h4>📩 ${esc(invited.by)} invited you to this session</h4>
@@ -721,7 +767,7 @@
             <button class="btn danger ghost" data-act="cancel-reg" data-id="${mine.id}">${mine.status === 'requested' ? 'Cancel request' : 'Cancel sign-up'}</button>
           </div>` : ''}
           ${mine.status === 'requested' ? `<p class="muted small">⏳ You asked to join. ${hostName ? esc(hostName) + ' (the host) or an admin will accept or decline your request.' : 'Nobody is in this session now – cancel the request and sign up directly.'}</p>` : ''}
-          ${locked ? (weekLocked() ? '<p class="muted small">🔒 This week has started, so the schedule is locked – the topic and sign-up can no longer be changed.</p>' : '<p class="muted small">🔒 The admin has approved and locked this sign-up, so it can no longer be changed. Ask an admin if you really need to change it.</p>') : (mine.status === 'pending' && !past ? '<p class="muted small">You&rsquo;re signed up – no approval needed. You can change the topic or cancel until the admin locks the schedule.</p>' : '')}
+          ${locked ? (weekLocked() ? '<p class="muted small">🔒 This week has started, so the schedule is locked – the topic and sign-up can no longer be changed.</p>' : '<p class="muted small">🔒 The admin has approved and locked this sign-up, so it can no longer be changed. Ask an admin if you really need to change it.</p>') : (s.room && !past ? `<p class="muted small">${n < 2 ? 'Waiting for somebody to join. The Teams invite is sent after the first person joins. If you are still alone 2 hours before the start, the room is cancelled.' : 'If you cancel, you leave the room and the others get a message.'}</p>` : s.private && !past ? '<p class="muted small">✅ The tutor accepted this session. If you cancel, the tutor gets a message.</p>' : mine.status === 'pending' && !past ? '<p class="muted small">You&rsquo;re signed up – no approval needed. You can change the topic or cancel until the admin locks the schedule.</p>' : '')}
         </div>`;
     } else if (!canEdit) {
       me = `<div class="me-box"><p class="muted">${past ? 'This session has already taken place.' : weekLocked() ? '🔒 This week has started – the schedule is locked.' : 'Registration for this week is not open yet.'}</p></div>`;
@@ -746,17 +792,23 @@
             <textarea id="topic" maxlength="200" rows="2" placeholder="e.g. ${esc(TOPIC_IDEAS[Math.floor(Math.random() * TOPIC_IDEAS.length)])}"></textarea></label>
           <div class="ideas">${TOPIC_IDEAS.map(t => `<button class="chip idea" data-act="idea">${esc(t)}</button>`).join('')}</div>
           <button class="btn primary block" data-act="register" data-slot="${s.slotId}">Sign up (${n + 1}/${cap})</button>
-        </div>`;
+        </div>${priv().ask.includes(s.slotId) ? `
+        <div class="me-box private">
+          <h4>🔒 Or: private session with the tutor</h4>
+          <p class="muted small">Only you and the tutor, at the same time. The tutor has to accept first. Your topic above is sent too. One private session per week.</p>
+          <button class="btn private block" data-act="ask-priv" data-slot="${s.slotId}">Ask the tutor for a private session</button>
+        </div>` : ''}`;
     }
 
+    if (!s.private && !mine && !(pm && pm.status === 'requested') && (priv().rooms || []).includes(s.slotId)) me += roomBox(s);
     return wrapModal(`${head}
-      <div class="cap ${lv}"><div class="bar"><i style="width:${Math.min(100, n / cap * 100)}%"></i></div><b>${n}/${cap}</b> signed up${lim ? ` · limit ${lim.limit} set by ${esc(lim.setByName)}` : ''}${regs.some(r => r.status === 'requested') ? ` · ${regs.filter(r => r.status === 'requested').length} asking to join` : ''}</div>
-      ${manage && !past && s.type !== 'all' && (lim || active.length) ? `<div class="limit-row small">
+      ${s.private ? `<p class="priv-note">🔒 ${s.room ? `${esc(s.who)}&rsquo;s private room. Other members can&rsquo;t see or join it.` : `${esc(s.who)} + tutor. Other members can&rsquo;t see or join this session.`}</p>` : ''}<div class="cap ${lv}" ${s.private && !s.room ? 'hidden' : ''}><div class="bar"><i style="width:${Math.min(100, n / cap * 100)}%"></i></div><b>${n}/${cap}</b> signed up${lim ? ` · limit ${lim.limit} set by ${esc(lim.setByName)}` : ''}${regs.some(r => r.status === 'requested') ? ` · ${regs.filter(r => r.status === 'requested').length} asking to join` : ''}</div>
+      ${manage && !s.private && !past && s.type !== 'all' && (lim || active.length) ? `<div class="limit-row small">
         <label>Seat limit <input id="limit-n" type="number" min="1" max="${s.capacity}" value="${lim ? lim.limit : ''}" placeholder="${s.capacity}"></label>
         <button class="btn xs" data-act="set-limit" data-slot="${s.slotId}">Set limit</button>
         ${lim ? `<button class="btn xs ghost" data-act="set-limit" data-clear="1" data-slot="${s.slotId}">Remove limit</button>` : ''}
         <span class="muted">${isAdmin() ? 'Limit the seats this week – others then have to ask to join.' : 'You signed up first, so you can limit how many join – others then have to ask.'}</span></div>` : ''}
-      ${manage && !past && weekOpen() && s.type !== 'all' ? hostBox(s, active) : ''}
+      ${manage && (!s.private || s.room) && !past && weekOpen() && s.type !== 'all' ? hostBox(s, active) : ''}
       <h4>Members & topics</h4>
       <ul class="people">${people}</ul>
       ${addMemberBox(s, past, active)}
@@ -873,7 +925,7 @@
   // Tutor: add a member to a session that hasn't started yet – also after the week is locked.
   // The sign-up is locked right away; if the invite was already sent, the Teams meeting is updated for them.
   function addMemberBox(s, past, active) {
-    if (!isAdmin() || past) return '';
+    if (!isAdmin() || past || s.private) return '';
     const inSlot = new Set(active.map(r => r.email));
     const opts = (S.data.members || []).filter(m => !inSlot.has(m.email)).sort((a, b) => a.name.localeCompare(b.name));
     if (!opts.length) return '';
@@ -916,7 +968,7 @@
 
   /* Tutor/admin: change a session's day & time (same as drag & drop, also works on mobile) */
   function timeEditor(s, past) {
-    if (!isAdmin() || past) return '';
+    if (!isAdmin() || past || s.private) return '';
     return `
       <details class="me-box time-edit">
         <summary><b>🕒 Change day &amp; time</b> <span class="muted small">(tutor / admin)</span></summary>
@@ -1458,7 +1510,7 @@
     idea: el => { const t = $('#topic'); if (t) { t.value = el.textContent; t.focus(); } },
     register: el => mutate('register', { slotId: el.dataset.slot, topic: ($('#topic') || {}).value || '' }),
     'save-topic': el => mutate('updateTopic', { id: el.dataset.id, topic: ($('#topic') || {}).value || '' }),
-    'cancel-reg': el => { if (confirm('Cancel your sign-up for this session?')) mutate('cancel', { id: el.dataset.id }); },
+    'cancel-reg': el => { if (confirm(el.dataset.priv ? 'Cancel your request for a private session?' : 'Cancel your sign-up for this session?')) mutate('cancel', { id: el.dataset.id }); },
     'set-limit': el => {
       const v = el.dataset.clear ? 0 : Number(($('#limit-n') || {}).value || 0);
       if (!el.dataset.clear && !(v >= 1)) return toast('Enter a number of seats', 'warn');
@@ -1471,6 +1523,21 @@
       if (confirm(`Invite ${sel.value}? They get a Teams message with your name.`)) mutate('inviteFriend', { slotId: el.dataset.slot, name: sel.value });
     },
     'answer-inv': el => mutate('answerInvite', { id: el.dataset.id, accept: !!el.dataset.accept, topic: ($('#topic') || {}).value || '' }),
+    'cancel-priv': el => { if (confirm('Cancel this private session? The member gets a Teams message.')) mutate('cancel', { id: el.dataset.id }).then(r => { if (r) { S.modal = null; render(); } }); },
+    'create-room': el => {
+      const names = S.pick && S.pick.slot === el.dataset.slot ? S.pick.names : [];
+      if (!names.length) return toast('Choose at least one person', 'warn');
+      if (confirm(`Create a private room and invite ${names.join(', ')}? They get a Teams message with your name.`)) {
+        const base = el.dataset.slot;
+        mutate('createRoom', { slotId: base, names, topic: ($('#topic') || {}).value || '' }).then(r => {
+          if (!r) return;
+          const room = S.data.slots.find(x => x.room && baseOf(x.slotId) === base && myReg(x.slotId));
+          S.pick = null; S.modal = room ? room.slotId : null; render();
+        });
+      }
+    },
+    'ask-priv': el => mutate('askPrivate', { slotId: el.dataset.slot, topic: ($('#topic') || {}).value || '' }),
+    'answer-priv': el => { if (el.dataset.accept || confirm('Decline this request? The member gets a Teams message and can choose another session.')) mutate('answerPrivate', { id: el.dataset.id, accept: !!el.dataset.accept }); },
     'answer-req': el => mutate('answerRequest', { id: el.dataset.id, accept: !!el.dataset.accept }),
     approve: el => mutate('approve', { ids: [el.dataset.id] }),
     reject: el => { if (confirm('Reject this sign-up?')) mutate('reject', { ids: [el.dataset.id] }); },
@@ -1535,7 +1602,14 @@
   document.addEventListener('change', async e => {
     const el = e.target;
     const act = el.dataset && el.dataset.act;
-    if (act === 'att') mutate('setAttendance', { slotId: S.attSlot, email: el.dataset.email, present: el.checked });
+    if (act === 'room-pick') {
+      const id = el.dataset.slot, max = (priv().roomMax || 4) - 1;
+      if (!S.pick || S.pick.slot !== id) S.pick = { slot: id, names: [] };
+      if (el.checked && S.pick.names.length >= max) { el.checked = false; return toast(`You can choose up to ${max} people`, 'warn'); }
+      S.pick.names = S.pick.names.filter(x => x !== el.value).concat(el.checked ? [el.value] : []);
+      const btn = $('[data-act="create-room"]');
+      if (btn) btn.textContent = 'Create the room and invite' + (S.pick.names.length ? ` (${S.pick.names.length})` : '');
+    } else if (act === 'att') mutate('setAttendance', { slotId: S.attSlot, email: el.dataset.email, present: el.checked });
     else if (act === 'att-slot') { S.attSlot = el.value; S.teamsAtt = null; render(); }
     else if (act === 'fb-slot') { S.fbSlot = el.value; render(); }
     else if (act === 'fb-file' && el.files[0]) { importFb(await el.files[0].text()); }

@@ -81,18 +81,29 @@ window.MockApi = (function () {
   function weekSlots(db, week) {
     return db.slots.map(s => effSlot(db, s, week)).sort(byTime).map(s => /^Session \d+$/.test(s.label) ? Object.assign(s, { label: dayHour(s) }) : s);
   }
-  const slotAt = (db, w, id) => effSlot(db, db.slots.find(s => s.slotId === id), w);
+  const slotAt = (db, w, id) => effSlot(db, db.slots.find(s => s.slotId === String(id).replace(/-(P|R\d+)$/, '')), w);
 
   const active = (db, w, id) => db.registrations.filter(r => r.weekStart === w && r.slotId === id && (r.status === 'pending' || r.status === 'approved'));
 
   const hostOf = (db, w, id) => active(db, w, id).sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))[0];
   const manages = (db, w, id, u) => u.role === 'admin' || (hostOf(db, w, id) || {}).email === u.email;
   const MAX_INVITES = 5;
+  // Buổi private: demo cho An và Bình (giống PRIVATE_USERS trong Config)
+  const PRIV_USERS = ['Nguyễn Văn An', 'Trần Thị Bình'], isPriv = id => /-(P|R\d+)$/.test(id), isRoom = id => /-R\d+$/.test(id), baseId = id => id.replace(/-(P|R\d+)$/, ''), ROOM_MAX = 4;
+  const busy = (db, w, base, email) => db.registrations.some(r => r.weekStart === w && baseId(r.slotId) === base && r.email === email && openSt(r));
+  const canRoom = (db, w, s, u) => u.role !== 'admin' && w > mondayOf(vnNow().slice(0, 10)) && s.type === 'small' && !busy(db, w, s.slotId, u.email) && !db.registrations.some(r => r.weekStart === w && isRoom(r.slotId) && r.email === u.email && r.creator && openSt(r));
+  const privRegs = (db, w) => db.registrations.filter(r => r.weekStart === w && /-P$/.test(r.slotId)), openSt = r => ['requested', 'pending', 'approved'].includes(r.status);
+  const canAsk = (db, w, s, u) => PRIV_USERS.includes(u.name) && w > mondayOf(vnNow().slice(0, 10)) && s.type === 'small' && !active(db, w, s.slotId).length
+    && !privRegs(db, w).some(r => openSt(r) && (r.email === u.email || r.slotId === s.slotId + '-P')) && !privRegs(db, w).some(r => r.email === u.email && r.slotId === s.slotId + '-P' && r.status === 'declined');
 
   function weekData(db, weekStart, user) {
     const week = mondayOf(weekStart || vnNow().slice(0, 10));
     const admin = user.role === 'admin';
-    const regs = db.registrations.filter(r => r.weekStart === week && r.status !== 'cancelled' && (r.status !== 'declined' || r.email === user.email || manages(db, week, r.slotId, user))).map(r => Object.assign({}, r));
+    const pr = privRegs(db, week), pub = weekSlots(db, week).filter(s => !s.off), out = r => ({ id: r.id, slotId: baseId(r.slotId), name: r.name, topic: r.topic, status: r.status });
+    const inRoom = new Set(db.registrations.filter(r => r.weekStart === week && isRoom(r.slotId) && r.email === user.email && openSt(r)).map(r => r.slotId).concat((db.invites || []).filter(x => x.weekStart === week && isRoom(x.slotId) && x.email === user.email && x.status === 'invited').map(x => x.slotId)));
+    const sees = r => !isPriv(r.slotId) || ((admin || (isRoom(r.slotId) ? inRoom.has(r.slotId) : r.email === user.email)) && (r.status === 'pending' || r.status === 'approved'));
+    const privSlots = [...new Set(db.registrations.filter(r => r.weekStart === week && isPriv(r.slotId) && sees(r)).map(r => r.slotId))].map(id => { const b = pub.find(s => s.slotId === baseId(id)), room = isRoom(id); return b && Object.assign({}, b, { slotId: id, label: b.label + (room ? ' Room ' + id.match(/\d+$/)[0] : ' Private'), capacity: room ? ROOM_MAX : 1, private: true, room, who: (hostOf(db, week, id) || {}).name }); }).filter(Boolean);
+    const regs = db.registrations.filter(r => r.weekStart === week && r.status !== 'cancelled' && sees(r) && (r.status !== 'declined' || r.email === user.email || manages(db, week, r.slotId, user))).map(r => Object.assign({}, r));
     return {
       weekStart: week, now: vnNow(), user,
       config: { MIN_PER_WEEK, REG_OPEN_WEEKS_AHEAD: AHEAD, AUTO_LOCK_SEND: true, TEAMS_CHANNEL_URL: 'https://teams.microsoft.com/l/channel/demo' },
@@ -100,7 +111,8 @@ window.MockApi = (function () {
       birthdays: ['TUE', 'SUN'],
       holidays: [{ day: 'TUE', name: 'Demo holiday' }, { day: 'FRI', name: 'Tết Nguyên Đán (Mùng 1)' }],
       members: admin ? db.members.map(m => ({ email: m.email, name: m.name, team: m.team, invite: !m.teams ? m.email : m.teams.includes('@') ? m.teams : m.teams + '@cisbox.com', reports: m.reports !== 'no' })) : [],
-      slots: weekSlots(db, week).filter(s => !s.off),
+      slots: pub.concat(privSlots).sort((a, b) => DAYS.indexOf(a.day) - DAYS.indexOf(b.day) || (a.start < b.start ? -1 : a.start > b.start ? 1 : 0)),
+      priv: { ask: pub.filter(s => canAsk(db, week, s, user)).map(s => s.slotId), mine: pr.filter(r => r.email === user.email && (r.status === 'requested' || r.status === 'declined')).map(out), requests: admin ? pr.filter(r => r.status === 'requested').map(out) : [], rooms: pub.filter(s => canRoom(db, week, s, user)).map(s => s.slotId), roomMax: ROOM_MAX },
       removedSlots: admin ? weekSlots(db, week).filter(s => s.off).map(s => Object.assign(s, { off: s.moved })) : [],
       registrations: regs,
       limits: (db.limits || []).filter(l => l.weekStart === week && l.limit > 0).map(l => Object.assign({}, l)),
@@ -203,6 +215,7 @@ window.MockApi = (function () {
       const slot = slotAt(db, w, p.slotId);
       if (!slot) throw new Error('You cannot sign up for this session');
       assertOpen(w, slot);
+      if (isPriv(p.slotId) || db.registrations.some(r => r.weekStart === w && isPriv(r.slotId) && baseId(r.slotId) === slot.slotId && r.email === u.email && openSt(r))) throw new Error('You have a private session (or a request for one) at this time – cancel that first');
       const regs = active(db, w, slot.slotId);
       if (regs.some(r => r.email === u.email)) throw new Error('You have already signed up for this session');
       if (db.registrations.some(r => r.weekStart === w && r.slotId === slot.slotId && r.status === 'requested' && r.email === u.email)) throw new Error('You have already asked to join this session');
@@ -267,7 +280,8 @@ window.MockApi = (function () {
       const w = x.weekStart, slot = slotAt(db, w, x.slotId);
       assertOpen(w, slot);
       if (!p.accept) { x.status = 'declined'; return { week: weekData(db, w, u), warnings: [], message: 'Invitation declined' }; }
-      if (active(db, w, x.slotId).length >= slot.capacity) throw new Error('This session is full');
+      if (busy(db, w, baseId(x.slotId), u.email)) throw new Error('You have another session at this time – cancel that first');
+      if (active(db, w, x.slotId).length >= (isRoom(x.slotId) ? ROOM_MAX : slot.capacity)) throw new Error('This session is full');
       db.registrations = db.registrations.filter(r => !(r.weekStart === w && r.slotId === x.slotId && r.email === u.email));
       db.registrations.push({ id: uid(), weekStart: w, slotId: x.slotId, email: u.email, name: u.name, topic: String(p.topic || '').trim().slice(0, 200), status: 'pending', createdAt: vnNow() });
       x.status = 'joined';
@@ -278,6 +292,29 @@ window.MockApi = (function () {
       if (!r) throw new Error('Request not found');
       r.status = p.accept ? 'pending' : 'declined';
       return { week: weekData(db, r.weekStart, u), warnings: [], message: p.accept ? r.name + ' can join ✓' : 'Request declined' };
+    },
+    createRoom(db, p, u) {
+      const w = mondayOf(p.weekStart), slot = slotAt(db, w, p.slotId), to = db.members.filter(m => (p.names || []).includes(m.name) && m.email !== u.email);
+      if (!slot || isPriv(p.slotId) || !canRoom(db, w, slot, u)) throw new Error('You cannot create a private room here');
+      if (!to.length || to.length > ROOM_MAX - 1) throw new Error('Choose 1 to ' + (ROOM_MAX - 1) + ' people');
+      const no = to.filter(m => busy(db, w, p.slotId, m.email)).map(m => m.name);
+      if (no.length) throw new Error(no.join(', ') + ' not free at this time – please choose somebody else');
+      const n = 1 + Math.max(0, ...db.registrations.filter(r => r.weekStart === w && isRoom(r.slotId) && baseId(r.slotId) === p.slotId).map(r => Number(r.slotId.match(/\d+$/)[0]))), id = p.slotId + '-R' + n;
+      db.registrations.push({ id: uid(), weekStart: w, slotId: id, email: u.email, name: u.name, topic: String(p.topic || '').trim().slice(0, 200), status: 'pending', createdAt: vnNow(), creator: true });
+      db.invites = (db.invites || []).concat(to.map(m => ({ id: uid(), weekStart: w, slotId: id, email: m.email, name: m.name, by: u.name, status: 'invited' })));
+      return { week: weekData(db, w, u), warnings: [], message: 'Private room created – ' + to.length + ' invitation(s) sent · demo: no Teams message' };
+    },
+    askPrivate(db, p, u) {
+      const w = mondayOf(p.weekStart), slot = slotAt(db, w, p.slotId);
+      if (!slot || isPriv(p.slotId) || !canAsk(db, w, slot, u)) throw new Error('You cannot ask for a private session here');
+      db.registrations.push({ id: uid(), weekStart: w, slotId: p.slotId + '-P', email: u.email, name: u.name, topic: String(p.topic || '').trim().slice(0, 200), status: 'requested', createdAt: vnNow() });
+      return { week: weekData(db, w, u), warnings: [], message: 'Request sent – the tutor will accept or decline it · demo: no Teams message' };
+    },
+    answerPrivate(db, p, u) {
+      const r = db.registrations.find(x => x.id === p.id && x.status === 'requested' && isPriv(x.slotId));
+      if (!r) throw new Error('Request not found');
+      r.status = p.accept ? 'pending' : 'declined';
+      return { week: weekData(db, r.weekStart, u), warnings: [], message: p.accept ? 'Private session with ' + r.name + ' ✓' : 'Request declined' };
     },
     approve(db, p, u) { return setStatus(db, p, u, 'approved'); },
     reject(db, p, u) { return setStatus(db, p, u, 'rejected'); },
@@ -465,7 +502,7 @@ window.MockApi = (function () {
     return { week: weekData(db, p.weekStart, u), warnings: [], message: (status === 'approved' ? 'Approved ' : 'Rejected ') + ids.length + ' sign-up(s)' };
   }
 
-  const ADMIN = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback', 'addToSession', 'processReport'];
+  const ADMIN = ['answerPrivate', 'approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback', 'addToSession', 'processReport'];
 
   async function call(action, payload, token) {
     await new Promise(r => setTimeout(r, 150));
