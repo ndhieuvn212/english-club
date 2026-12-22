@@ -1100,7 +1100,9 @@
     const mode = auto.mode === 'true' ? 'Automatic: ON – about 15 minutes after each meeting ends the report is made, published and sent in Teams to everyone who spoke.'
       : auto.mode === 'draft' ? 'Automatic: DRAFTS ONLY – about 15 minutes after each meeting ends the report is made and saved here. Nothing is sent.'
       : 'Automatic: OFF – click the button after the session.';
+    const absent = isNoShow(s);
     const now = running ? '⏳ ' + PROC_TEXT[running] + ' You can close this page – it continues by itself.'
+      : absent ? '🚫 Nobody joined: no transcript 2 hours after the session ended, so everyone who signed up is marked absent. If that is wrong, correct the attendance by hand or click the button to check again.'
       : has ? '✓ This session already has a report.'
       : !ended ? `🕒 You can create the report after the session ends (${s.day} ${dm(slotDate(s))} ${s.end}).`
       : row.status === 'failed' || row.status === 'skipped' ? '⚠️ No report: ' + (row.note || row.status) + '. Click the button to try again.'
@@ -1110,7 +1112,9 @@
         <div class="row"><button class="btn primary" data-act="fb-process" ${S.proc || !canProcess(s, list) ? 'disabled' : ''}>⚙️ ${mine ? 'Creating…' : 'Check & create report'}</button></div>
         <p class="muted small">${mode}</p></div>`;
   }
-  const canProcess = (s, list) => s.slotId && slotDate(s) + 'T' + s.end <= nowStr() && !list.length && !(S.data.reports || []).some(r => r.slotId === s.slotId);
+  // Marked absent automatically (and the tutor has not changed the summary): can be checked again
+  const isNoShow = s => ((S.data.auto || { rows: [] }).rows.find(r => r.slotId === s.slotId) || {}).status === 'absent' && (S.data.reports || []).some(r => r.slotId === s.slotId && r.updatedBy === 'Auto report');
+  const canProcess = (s, list) => s.slotId && slotDate(s) + 'T' + s.end <= nowStr() && !list.length && (isNoShow(s) || !(S.data.reports || []).some(r => r.slotId === s.slotId));
   async function processReport() {
     const slotId = S.fbSlot, week = S.data.weekStart;
     S.proc = { slotId, week, status: 'new' };
@@ -1126,6 +1130,7 @@
       }
       if (r.week && S.data && S.data.weekStart === week) { S.data = r.week; keepWeek(); }
       if (r.open) toast('Still working – check again in about 15 minutes', 'warn');
+      else if (r.status === 'absent') toast(r.note, 'warn');
       else toast(r.status === 'done' ? (r.note || 'Report ready') : 'No report: ' + (r.note || r.status), r.status === 'done' ? 'ok' : 'err');
     } catch (e) { handleErr(e); } finally { S.proc = null; render(); }
   }

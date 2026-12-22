@@ -5,6 +5,8 @@
  *  2. Có kết quả: điểm danh, gọi tác vụ cloud của Claude (Config CLAUDE_TASK_URL / CLAUDE_TASK_TOKEN). Claude lấy transcript bằng
  *     action autoJob và nộp report bằng action autoResult, với khoá dùng riêng cho buổi đó.
  *  3. Từ 15 phút sau giờ kết thúc: lưu, công bố và gửi góp ý cho từng người (AUTO_REPORTS = true).
+ *  4. Sau giờ kết thúc NO_SHOW_MIN phút vẫn không có transcript và Teams không thấy ai vào họp: buổi vắng mặt (status absent) –
+ *     người đã đăng ký được đánh dấu vắng, report ghi "Absent", không gửi gì cho thành viên.
  * Config AUTO_REPORTS: false = tắt · draft = chỉ lưu nháp, không gửi · true = công bố và gửi.
  * Nút Process (action processReport) chạy cùng các bước này ngay, không chờ trigger.
  * Trạng thái từng buổi nằm ở sheet AutoReports. Buổi đã có report/góp ý (tutor tự làm) thì không viết đè và không gửi.
@@ -12,6 +14,7 @@
 
 const AUTO_ = {
   START_MIN: 1, SEND_MIN: 15, MAX_AGE_MIN: 12 * 60, RETRY_MIN: 4, MAX_FETCH: 30, MAX_CLAUDE: 3, MAX_SEND: 3, CLAUDE_WAIT_MIN: 20,
+  NO_SHOW_MIN: 120,        // hết giờ bao lâu mà chưa có transcript thì coi là không ai tham gia
   FLOW_WAIT_SEC: 60,       // chờ flow trả kết quả trong cùng lượt chạy
   MAX_RUNNING_MIN: 4 * 60, // quá mốc này thì không chờ cuộc gọi kết thúc nữa
   MIN_COVER: 0.7,          // transcript ngắn hơn 70% cuộc gọi: có thể còn bản ghi đang xử lý, chờ thêm
@@ -97,7 +100,7 @@ function autoReportStep_(week, slot, age, mode, cfg) {
   const slotId = String(slot.slotId);
   const st = autoRow_(week, slotId) || { status: 'new', tries: 0 };
   const status = lc_(st.status), tries = Number(st.tries) || 0;
-  if (status === 'done' || status === 'failed' || status === 'skipped') return;
+  if (status === 'done' || status === 'failed' || status === 'skipped' || status === 'absent') return;
 
   if (status === 'new') {
     if ((st.note === AUTO_.RUNNING || st.note === AUTO_.PARTIAL) && minutesSince_(st.requestedAt) < AUTO_.RETRY_MIN) return;
@@ -130,8 +133,12 @@ function autoReportStep_(week, slot, age, mode, cfg) {
     }
     const entries = readTranscript_(week, slotId, st.requestedAt);
     if (!entries.length) {
+      // Chỉ kết luận khi lần hỏi này đã đủ lâu để flow trả lời, và flow transcript không báo lỗi
+      const asked = tries >= 2 && minutesSince_(st.requestedAt) >= AUTO_.RETRY_MIN && !/transcript: /.test(String(st.note || ''));
+      const joined = autoJoined_(week, slotId, call);
+      if (age >= AUTO_.NO_SHOW_MIN && asked && !joined) { autoNoShow_(week, slot, cfg); return; }
       if (tries < AUTO_.MAX_FETCH) { autoRetryFetch_(week, slotId, st); return; }
-      autoFail_(week, slot, cfg, 'No transcript found – was "Record and transcribe" on?');
+      autoFail_(week, slot, cfg, (joined ? 'People joined, but there is no transcript' : 'No transcript found') + ' – was "Record and transcribe" on?');
       return;
     }
     if (call.seconds && entries.seconds < call.seconds * AUTO_.MIN_COVER && tries < AUTO_.MAX_PARTIAL) {
@@ -182,6 +189,37 @@ function autoReportStep_(week, slot, age, mode, cfg) {
   }
 
   if (status === 'sending' && mode === 'true' && (age >= AUTO_.SEND_MIN || bool_(st.manual))) autoSend_(week, slot, cfg, tries);
+}
+
+/** Có học viên (hoặc người chưa ghép được tên) nào đã vào họp không: theo cuộc gọi Teams hoặc điểm danh đã có. Chỉ tutor vào thì không tính. */
+function autoJoined_(week, slotId, call) {
+  const learner = email => lc_((member_(email) || {}).role) !== 'tutor';
+  return (call.unknown || []).length > 0 || (call.present || []).some(x => learner(x.email)) ||
+    rows_('Attendance').some(a => a.weekStart === week && String(a.slotId) === slotId && bool_(a.present) && learner(a.email));
+}
+
+const NO_SHOW_TEXT_ = 'Absent – nobody joined this session.';
+
+/** Không ai tham gia: đánh dấu vắng người đã đăng ký (điểm danh đã có thì giữ nguyên) và ghi report của buổi. Không gửi gì cho thành viên. */
+function autoNoShow_(week, slot, cfg) {
+  const slotId = String(slot.slotId), regs = activeRegs_(week, slotId);
+  if (!regs.length) { autoPatch_(week, slotId, { status: 'skipped', note: 'Nobody was signed up for this session' }); return; }
+  const names = regs.map(r => r.name).join(', ');
+  withLock_(() => {
+    const has = rows_('Attendance').filter(a => a.weekStart === week && String(a.slotId) === slotId).map(a => lc_(a.email));
+    regs.filter(r => has.indexOf(lc_(r.email)) < 0).forEach(r => upsertAttendance_(week, slot, r.email, null, 'auto', false));
+    upsertReport_(week, slotId, { summary: NO_SHOW_TEXT_ + ' No transcript was found ' + AUTO_.NO_SHOW_MIN / 60 + ' hours after it ended. Marked absent: ' + names + '.', support: [] }, AUTO_.USER);
+  });
+  autoPatch_(week, slotId, { status: 'absent', note: 'Nobody joined – marked absent: ' + names });
+  tellOwner_(cfg, slot.label + ' – nobody joined', 'No transcript ' + AUTO_.NO_SHOW_MIN / 60 + ' hours after the session ended. Marked absent: ' + names + '. If this is wrong, correct it in Admin → Attendance.');
+}
+
+/** Buổi app đã ghi là vắng mặt và tutor chưa sửa report. */
+function isNoShow_(week, slotId) {
+  return lc_((autoRow_(week, slotId) || {}).status) === 'absent' && rows_('SessionReports').some(noShowReport_(week, slotId));
+}
+function noShowReport_(week, slotId) {
+  return r => r.weekStart === week && String(r.slotId) === slotId && r.updatedBy === AUTO_.USER.name && String(r.summary).indexOf(NO_SHOW_TEXT_) === 0;
 }
 
 function autoRetryFetch_(week, slotId, st) {
@@ -431,9 +469,14 @@ function processReport_(p) {
   const slotId = String(slot.slotId), cfg = cfg_();
   if (p.start) {
     if (Date.now() < slotEndMs_(week, slot)) throw new Error('This session has not ended yet');
-    if (hasReport_(week, slotId)) throw new Error('This session already has a report');
+    const again = isNoShow_(week, slotId); // buổi đã ghi vắng mặt: cho kiểm tra lại
+    if (hasReport_(week, slotId) && !again) throw new Error('This session already has a report');
     const miss = autoMissing_(cfg);
     if (miss.length) throw new Error('Not set up yet. Fill these in the Config sheet: ' + miss.join(', '));
+    if (again) withLock_(() => {
+      deleteRows_('SessionReports', noShowReport_(week, slotId));
+      deleteRows_('Attendance', a => a.weekStart === week && String(a.slotId) === slotId && a.source === 'auto');
+    });
     setupAutoReportsTrigger_(); // để việc chạy tiếp khi đóng trang
     const cur = autoRow_(week, slotId);
     if (!cur || !autoOpen_(cur)) autoPatch_(week, slotId, { status: 'new', tries: 0, jobKey: '', note: '', manual: 'TRUE' });
