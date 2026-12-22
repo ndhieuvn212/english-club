@@ -669,7 +669,7 @@
     const names = (S.data.names || []).filter(x => x !== S.user.name).sort((a, b) => a.localeCompare(b, 'vi'));
     return `<details class="me-box private" ${pick.length ? 'open' : ''}>
       <summary><b>🔒 Or: create a private room</b></summary>
-      <p class="muted small">Choose up to ${max} ${max === 1 ? 'person' : 'people'}. Only they can see and join the room – no approval needed. It runs at the same time as the public session, with its own Teams meeting. One room per week.</p>
+      <p class="muted small">Choose up to ${max} ${max === 1 ? 'person' : 'people'}. Only they can see and join the room – no approval needed. It runs at the same time as the public session, with its own Teams meeting. Create it at least 1 hour before the start. One room per week.</p>
       <div class="pick-list">${names.map(x => `<label class="chip"><input type="checkbox" data-act="room-pick" data-slot="${s.slotId}" value="${esc(x)}" ${pick.includes(x) ? 'checked' : ''}> ${esc(x)}</label>`).join('')}</div>
       <button class="btn private block" data-act="create-room" data-slot="${s.slotId}">Create the room and invite${pick.length ? ` (${pick.length})` : ''}</button>
     </details>`;
@@ -767,7 +767,7 @@
             <button class="btn danger ghost" data-act="cancel-reg" data-id="${mine.id}">${mine.status === 'requested' ? 'Cancel request' : 'Cancel sign-up'}</button>
           </div>` : ''}
           ${mine.status === 'requested' ? `<p class="muted small">⏳ You asked to join. ${hostName ? esc(hostName) + ' (the host) or an admin will accept or decline your request.' : 'Nobody is in this session now – cancel the request and sign up directly.'}</p>` : ''}
-          ${locked ? (weekLocked() ? '<p class="muted small">🔒 This week has started, so the schedule is locked – the topic and sign-up can no longer be changed.</p>' : '<p class="muted small">🔒 The admin has approved and locked this sign-up, so it can no longer be changed. Ask an admin if you really need to change it.</p>') : (s.room && !past ? `<p class="muted small">${n < 2 ? 'Waiting for somebody to join. The Teams invite is sent after the first person joins. If you are still alone 2 hours before the start, the room is cancelled.' : 'If you cancel, you leave the room and the others get a message.'}</p>` : s.private && !past ? '<p class="muted small">✅ The tutor accepted this session. If you cancel, the tutor gets a message.</p>' : mine.status === 'pending' && !past ? '<p class="muted small">You&rsquo;re signed up – no approval needed. You can change the topic or cancel until the admin locks the schedule.</p>' : '')}
+          ${locked ? (weekLocked() ? '<p class="muted small">🔒 This week has started, so the schedule is locked – the topic and sign-up can no longer be changed.</p>' : '<p class="muted small">🔒 The admin has approved and locked this sign-up, so it can no longer be changed. Ask an admin if you really need to change it.</p>') : (s.room && !past ? `<p class="muted small">${n < 2 ? 'Waiting for somebody to join. The Teams invite is sent after the first person joins. If you are still alone 30 minutes before the start, the room is cancelled.' : 'If you cancel, you leave the room and the others get a message.'}</p>` : s.private && !past ? '<p class="muted small">✅ The tutor accepted this session. If you cancel, the tutor gets a message.</p>' : mine.status === 'pending' && !past ? '<p class="muted small">You&rsquo;re signed up – no approval needed. You can change the topic or cancel until the admin locks the schedule.</p>' : '')}
         </div>`;
     } else if (!canEdit) {
       me = `<div class="me-box"><p class="muted">${past ? 'This session has already taken place.' : weekLocked() ? '🔒 This week has started – the schedule is locked.' : 'Registration for this week is not open yet.'}</p></div>`;
@@ -792,14 +792,15 @@
             <textarea id="topic" maxlength="200" rows="2" placeholder="e.g. ${esc(TOPIC_IDEAS[Math.floor(Math.random() * TOPIC_IDEAS.length)])}"></textarea></label>
           <div class="ideas">${TOPIC_IDEAS.map(t => `<button class="chip idea" data-act="idea">${esc(t)}</button>`).join('')}</div>
           <button class="btn primary block" data-act="register" data-slot="${s.slotId}">Sign up (${n + 1}/${cap})</button>
-        </div>${priv().ask.includes(s.slotId) ? `
-        <div class="me-box private">
-          <h4>🔒 Or: private session with the tutor</h4>
-          <p class="muted small">Only you and the tutor, at the same time. The tutor has to accept first. Your topic above is sent too. One private session per week.</p>
-          <button class="btn private block" data-act="ask-priv" data-slot="${s.slotId}">Ask the tutor for a private session</button>
-        </div>` : ''}`;
+        </div>`;
     }
 
+    if (!s.private && !mine && priv().ask.includes(s.slotId)) me += `
+        <div class="me-box private">
+          <h4>🔒 Or: private session with the tutor</h4>
+          <p class="muted small">Only you and the tutor, at the same time as the public session. Ask at least 1 day before; the tutor has to accept first.${me.includes('id="topic"') ? ' Your topic above is sent too.' : ''} One private session per week.</p>
+          <button class="btn private block" data-act="ask-priv" data-slot="${s.slotId}">Ask the tutor for a private session</button>
+        </div>`;
     if (!s.private && !mine && !(pm && pm.status === 'requested') && (priv().rooms || []).includes(s.slotId)) me += roomBox(s);
     return wrapModal(`${head}
       ${s.private ? `<p class="priv-note">🔒 ${s.room ? `${esc(s.who)}&rsquo;s private room. Other members can&rsquo;t see or join it.` : `${esc(s.who)} + tutor. Other members can&rsquo;t see or join this session.`}</p>` : ''}<div class="cap ${lv}" ${s.private && !s.room ? 'hidden' : ''}><div class="bar"><i style="width:${Math.min(100, n / cap * 100)}%"></i></div><b>${n}/${cap}</b> signed up${lim ? ` · limit ${lim.limit} set by ${esc(lim.setByName)}` : ''}${regs.some(r => r.status === 'requested') ? ` · ${regs.filter(r => r.status === 'requested').length} asking to join` : ''}</div>

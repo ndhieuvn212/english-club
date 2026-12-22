@@ -604,7 +604,7 @@ const ACTIONS = {
     return res;
   },
 
-  // Thành viên trong Config.PRIVATE_USERS xin buổi riêng với tutor, cùng giờ với 1 buổi public chưa có ai. Lưu thành 1 đăng ký có slotId = <buổi>-P, status requested.
+  // Thành viên trong Config.PRIVATE_USERS xin buổi riêng với tutor, cùng giờ với 1 buổi public (đã có người đăng ký hay chưa đều được), trước ít nhất 1 ngày. Lưu thành 1 đăng ký có slotId = <buổi>-P, status requested.
   askPrivate(p, user) {
     let reg = null, slot = null;
     const res = withLock_(() => {
@@ -2368,7 +2368,7 @@ function regById_(id) {
 /* ---------- buổi riêng với tutor (private) ----------
  * Đăng ký có slotId = <slotId buổi public>-P: requested = đang chờ tutor, pending/approved = có buổi private, declined = tutor từ chối / hết hạn.
  * Buổi private không có trong sheet Slots: nó lấy ngày giờ của buổi public và chỉ hiện với người đó và tutor / admin. */
-const PRIV_ = { ASK_HOURS: 3, ANSWER_HOURS: 2, PER_WEEK: 1 }; // xin trước ít nhất 3 tiếng; tutor không trả lời trước giờ học 2 tiếng thì tự từ chối
+const PRIV_ = { ASK_HOURS: 24, ROOM_HOURS: 1, ALONE_HOURS: 0.5, ANSWER_HOURS: 2, PER_WEEK: 1 }; // xin tutor trước ít nhất 1 ngày (24 tiếng), tạo phòng riêng trước ít nhất 1 tiếng (30 phút trước giờ học mà vẫn 1 người thì tự huỷ); tutor không trả lời trước giờ học 2 tiếng thì tự từ chối
 
 function isPriv_(id) { return /-(P|R\d+)$/.test(String(id)); } // buổi riêng với tutor hoặc phòng riêng
 function isOne_(id) { return /-P$/.test(String(id)); }           // buổi riêng với tutor
@@ -2424,8 +2424,7 @@ function privRegs_(week) {
 function privBlock_(week, slot, user) {
   if (!privAllowed_(user, cfg_()) || isTutor_(user.email)) return 'Private sessions are not available for you';
   if (!slot || !isActive_(slot) || slot.off || slot.type === 'all' || /review/i.test(String(slot.label))) return 'You cannot ask for a private session here';
-  if (privStartsIn_(week, slot) < PRIV_.ASK_HOURS) return 'Please ask at least ' + PRIV_.ASK_HOURS + ' hours before the session starts';
-  if (activeRegs_(week, slot.slotId).length) return 'Somebody has already signed up for this session – please pick an empty one';
+  if (privStartsIn_(week, slot) < PRIV_.ASK_HOURS) return 'Please ask the tutor at least 1 day (' + PRIV_.ASK_HOURS + ' hours) before the session starts';
   const me = lc_(user.email), all = privRegs_(week), open = r => ['requested', 'pending', 'approved'].indexOf(r.status) >= 0;
   if (all.filter(r => lc_(r.email) === me && open(r)).length >= PRIV_.PER_WEEK) return 'You can have ' + PRIV_.PER_WEEK + ' private session per week';
   if (busyAt_(week, '', me, slot.slotId)) return 'You already have a session at this time';
@@ -2478,7 +2477,7 @@ function roomAllowed_(user, cfg) {
 function roomBlock_(week, slot, user) {
   if (!roomAllowed_(user, cfg_())) return 'Private rooms are not available for you';
   if (!slot || !isActive_(slot) || slot.off || slot.type === 'all' || /review/i.test(String(slot.label))) return 'You cannot create a private room here';
-  if (privStartsIn_(week, slot) < PRIV_.ASK_HOURS) return 'Please create the room at least ' + PRIV_.ASK_HOURS + ' hours before the session starts';
+  if (privStartsIn_(week, slot) < PRIV_.ROOM_HOURS) return 'Please create the room at least ' + PRIV_.ROOM_HOURS + ' hour before the session starts';
   if (busyAt_(week, '', user.email, slot.slotId)) return 'You already have a session at this time';
   const first = {};
   rows_('Registrations').filter(r => r.weekStart === week && isRoom_(r.slotId)).forEach(r => { if (!first[r.slotId] || String(r.createdAt) < String(first[r.slotId].createdAt)) first[r.slotId] = r; });
@@ -2573,14 +2572,14 @@ function privExpire_() {
   });
 }
 
-/** Phòng riêng chỉ có 1 người trước giờ học ANSWER_HOURS tiếng: huỷ phòng, gỡ lời mời Teams (nếu đã gửi) và báo người đó. */
+/** Phòng riêng chỉ có 1 người trước giờ học ALONE_HOURS tiếng: huỷ phòng, gỡ lời mời Teams (nếu đã gửi) và báo người đó. */
 function roomExpire_(week) {
   const alone = () => rows_('Registrations').filter(r => r.weekStart === week && isRoom_(r.slotId) && (r.status === 'pending' || r.status === 'approved') && activeRegs_(week, r.slotId).length === 1);
   if (!alone().length) return;
   const sys = { name: 'Auto (private room)', email: 'system', role: 'admin' };
   withLock_(() => alone().filter(r => {
     const slot = slotAt_(week, r.slotId), h = slot ? privStartsIn_(week, slot) : -1;
-    if (!(h > 0 && h <= PRIV_.ANSWER_HOURS)) return false;
+    if (!(h > 0 && h <= PRIV_.ALONE_HOURS)) return false;
     update_('Registrations', r, { status: 'cancelled', updatedAt: stamp_() });
     return true;
   })).forEach(r => privEnded_(r, sys, 'Nobody else is in the room. You can still join a public session.', { message: '', warnings: [] }));
