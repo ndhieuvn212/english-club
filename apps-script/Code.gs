@@ -27,7 +27,8 @@ const SHEETS = {
   SessionReports: ['weekStart', 'slotId', 'summary', 'support', 'updatedBy', 'updatedAt'],
   WeeklyProgress: ['id', 'weekStart', 'email', 'name', 'summary', 'improved', 'focus', 'status', 'createdBy', 'createdAt', 'updatedAt', 'sentAt'],
   Holidays: ['date', 'name'],
-  SessionLimits: ['weekStart', 'slotId', 'limit', 'setBy', 'setByName', 'updatedAt'],
+  SessionLimits: ['weekStart', 'slotId', 'limit', 'setBy', 'setByName', 'updatedAt', 'mode'],
+  SessionInvites: ['id', 'weekStart', 'slotId', 'email', 'name', 'invitedBy', 'invitedByName', 'status', 'message', 'createdAt', 'updatedAt'],
   Visits: ['id', 'date', 'email', 'name', 'start', 'end', 'minutes'],
   MonthlyReview: ['month', 'email', 'name', 'team', 'registered', 'approved', 'attended', 'attendanceRate', 'weeksMetTarget', 'weeks', 'rating', 'comment', 'reviewedBy', 'updatedAt'],
 };
@@ -54,6 +55,7 @@ const DEFAULT_CONFIG = [
   ['SEND_BEFORE', 'no', 'yes = buổi nào chưa gửi lời mời Teams thì tự gửi trước giờ học SEND_BEFORE_HOURS tiếng, chỉ cho người đã đăng ký (không ai đăng ký thì thôi); không khoá sign-up. Kiểm tra mỗi 15 phút'],
   ['SEND_BEFORE_HOURS', '1', 'Gửi lời mời trước giờ học bao nhiêu tiếng khi SEND_BEFORE = yes (vd. 1, 2, 0.5)'],
   ['TEAMS_CHANNEL_URL', '', 'Link Teams channel của club (Teams → channel → … → Get link to channel). Có link thì trang web hiện "📢 Club updates" cho mọi người sau khi đăng nhập. Để trống = ẩn'],
+  ['SITE_URL', 'https://ndhieuvn212.github.io/english-club/', 'Địa chỉ trang web, dùng làm link trong tin nhắn rủ bạn vào buổi'],
   ['SYNC_ON_SIGNUP', 'no', 'yes = khi thành viên tự đăng ký / huỷ một buổi đã gửi lời mời Teams thì cập nhật lời mời ngay (flow Update meeting); buổi của tuần hiện tại chưa gửi lời mời thì gửi ngay cho người vừa đăng ký. no = không cập nhật. Tutor thêm người vào buổi / Reject thì luôn cập nhật'],
   ['AUTO_LOCK_SEND', 'yes', 'yes = 00:05 thứ Hai tự gửi lời mời Teams cho người đã đăng ký (buổi không ai đăng ký thì không gửi). no = admin gửi (🤖 Send) bằng tay. Tuần đang diễn ra không bị khoá: thành viên đăng ký / huỷ được tới khi buổi kết thúc; admin khoá tay bằng Approve & lock'],
 ];
@@ -85,7 +87,7 @@ const DEFAULT_SLOTS = scheduleSlots_().map(o => SHEETS.Slots.map(h => (o[h] === 
   .concat([['ALL', 'All Members', 'SUN', '10:00', '11:00', 'all', 99, 'TRUE', '', '']]);
 
 // Mỗi sheet đọc 1 lần cho cả yêu cầu. Chỉ gồm hành động chỉ đọc, hoặc chỉ ghi bằng append_/update_/deleteRows_ bên trong withLock_.
-const READ_ACTIONS = ['getWeek', 'login', 'myFeedback', 'progressData', 'register', 'updateTopic', 'cancel', 'approve', 'reject', 'setLimit', 'answerRequest'];
+const READ_ACTIONS = ['getWeek', 'login', 'myFeedback', 'progressData', 'register', 'updateTopic', 'cancel', 'approve', 'reject', 'setLimit', 'answerRequest', 'setMode', 'inviteFriend', 'answerInvite'];
 const KEY_ACTIONS = ['login', 'autoJob', 'autoResult']; // không cần token: login tự kiểm tra mật khẩu, auto* tự kiểm tra jobKey
 const ADMIN_ACTIONS = ['approve', 'reject', 'importAttendance', 'setAttendance', 'monthlyReport', 'saveReview', 'moveSlot', 'removeSlot', 'sendReview', 'sendWeekReport', 'weekReport', 'testTeams', 'sendMeetings', 'resetMeetings', 'saveFeedback', 'publishFeedback', 'deleteFeedback', 'saveReport', 'sendFeedback', 'progressData', 'saveProgress', 'publishProgress', 'sendProgress', 'deleteProgress', 'fetchTeamsAttendance', 'teamsAttendancePreview', 'applyTeamsAttendance', 'addToSession', 'setupAutoMeetings', 'setupAutoReports', 'processReport', 'checkAutoReports', 'saveDobs', 'addHolidays'];
 
@@ -389,15 +391,19 @@ const ACTIONS = {
       const regs = activeRegs_(week, slot.slotId);
       if (regs.some(r => lc_(r.email) === lc_(user.email))) throw new Error('You have already signed up for this session');
       if (requests_(week, slot.slotId).some(r => lc_(r.email) === lc_(user.email))) throw new Error('You have already asked to join this session');
-      const cap = slotCap_(slot), lim = sessionLimit_(week, slot.slotId);
+      const cap = slotCap_(slot), lim = sessionLimit_(week, slot.slotId), ask = askFirst_(week, slot.slotId);
+      // Đã bị host từ chối: không xin / đăng ký lại buổi này được, trừ khi được rủ (answerInvite) hoặc buổi không còn ai
+      if (regs.length && declined_(week, slot.slotId, user.email).length) throw new Error('Your request for this session was declined – please pick another session');
       // Người đăng ký đầu tiên đặt giới hạn: đủ giới hạn thì người sau gửi yêu cầu (requested), người đặt giới hạn / admin chấp nhận
-      if (lim && regs.length >= Math.min(lim.limit, cap)) {
+      // Chế độ Ask first: có người trong buổi rồi thì ai muốn vào cũng phải xin
+      if ((lim && regs.length >= Math.min(lim.limit, cap)) || (ask && regs.length && regs.length < cap)) {
         append_('Registrations', {
           id: newId_(), weekStart: week, slotId: slot.slotId, email: lc_(user.email), name: user.name,
           topic: cleanTopic_(p.topic), status: 'requested', createdAt: stamp_(), updatedAt: stamp_(), approvedBy: '', approvedAt: '',
         });
-        note = [[['Member', user.name], ['Session', slotText_(week, slot)], ['Limit', lim.limit + ' (set by ' + lim.setByName + ')'], ['Seats', regs.length + '/' + cap]], 'request'];
-        return { week: weekData_(week, user), warnings: [], message: 'Request sent – ' + lim.setByName + ' or an admin will accept it' };
+        const host = host_(week, slot.slotId);
+        note = [[['Member', user.name], ['Session', slotText_(week, slot)], lim ? ['Limit', lim.limit + ' (set by ' + lim.setByName + ')'] : ['Host', host ? host.name : '–'], ['Seats', regs.length + '/' + cap]], 'request'];
+        return { week: weekData_(week, user), warnings: [], message: 'Request sent – ' + (host ? host.name + ' or an admin' : 'an admin') + ' will accept or decline it' };
       }
       if (regs.length >= cap) throw new Error('This session is full');
       const auto = false; // đăng ký không bao giờ tự khoá; khoá tuần: AUTO_LOCK_SEND, khoá tay: Approve & lock
@@ -437,21 +443,116 @@ const ACTIONS = {
       const patch = { limit: n || '', setBy: lc_(user.email), setByName: user.name, updatedAt: stamp_() };
       if (row) update_('SessionLimits', row, patch);
       else if (n) append_('SessionLimits', Object.assign({ weekStart: week, slotId: String(slot.slotId) }, patch));
-      HAS_LIMITS_ = null;
+      HAS_ = {};
       return { week: weekData_(week, user), warnings: [], message: n ? 'Limit set to ' + n : 'Limit removed' };
     });
   },
 
-  // Chấp nhận / từ chối yêu cầu tham gia (status requested): người đặt giới hạn, người đăng ký đầu tiên hoặc admin.
+  // Host (người đăng ký sớm nhất còn trong buổi) hoặc admin chọn: Open = ai cũng vào được, Ask first = phải xin.
+  setMode(p, user) {
+    return withLock_(() => {
+      const week = validWeek_(p.weekStart, true);
+      const slot = slotAt_(week, p.slotId);
+      if (!slot || !isActive_(slot) || slot.off || slot.type === 'all') throw new Error('Session not found');
+      assertOpen_(week, slot);
+      if (!canManageLimit_(week, slot.slotId, user)) throw new Error('Only the host (the first member who signed up) or an admin can change this');
+      ensureHeaders_('SessionLimits'); // sheet cũ chưa có cột mode
+      const row = rows_('SessionLimits').filter(x => x.weekStart === week && String(x.slotId) === String(slot.slotId)).pop();
+      const patch = { mode: p.ask ? 'ask' : '', updatedAt: stamp_() };
+      if (row) update_('SessionLimits', row, patch);
+      else append_('SessionLimits', Object.assign({ weekStart: week, slotId: String(slot.slotId) }, patch));
+      HAS_ = {};
+      return { week: weekData_(week, user), warnings: [], message: p.ask ? 'New people now have to ask to join' : 'Everyone can join now' };
+    });
+  },
+
+  // Host / admin rủ 1 thành viên vào buổi: lời rủ hiện trên web + tin nhắn Teams (flow Send message). Mỗi người 1 lần, tối đa MAX_INVITES mỗi buổi.
+  inviteFriend(p, user) {
+    let to = null, slotTxt = '', inv = null;
+    const res = withLock_(() => {
+      const week = validWeek_(p.weekStart);
+      const slot = slotAt_(week, p.slotId);
+      if (!slot || !isActive_(slot) || slot.off || slot.type === 'all') throw new Error('Session not found');
+      assertOpen_(week, slot);
+      const id = String(slot.slotId);
+      if (!canManageLimit_(week, id, user)) throw new Error('Only the host (the first member who signed up) or an admin can invite');
+      const found = activeMembers_().filter(m => nameKey_(m.name) === nameKey_(p.name));
+      if (!nameKey_(p.name) || found.length !== 1) throw new Error('Member not found');
+      const m = found[0], email = lc_(m.email);
+      if (email === lc_(user.email)) throw new Error('You cannot invite yourself');
+      const regs = activeRegs_(week, id);
+      if (regs.some(r => lc_(r.email) === email)) throw new Error(m.name + ' is already in this session');
+      if (requests_(week, id).some(r => lc_(r.email) === email)) throw new Error(m.name + ' has already asked to join – accept the request instead');
+      if (regs.length >= slotCap_(slot)) throw new Error('This session is full');
+      const sent = invites_(week).filter(x => String(x.slotId) === id);
+      if (sent.some(x => lc_(x.email) === email)) throw new Error(m.name + ' was already invited to this session');
+      if (sent.length >= MAX_INVITES) throw new Error('You can invite up to ' + MAX_INVITES + ' people to a session');
+      inv = { id: newId_(), weekStart: week, slotId: id, email: email, name: m.name, invitedBy: lc_(user.email), invitedByName: user.name, status: 'invited', createdAt: stamp_(), updatedAt: stamp_() };
+      append_('SessionInvites', inv);
+      HAS_ = {};
+      to = m; slotTxt = slotText_(week, slot);
+      return { week: null, warnings: [], message: '' };
+    });
+    // Gửi tin ngoài lock; lỗi thì lời rủ vẫn hiện trên web
+    let err = '';
+    try {
+      const cfg = cfg_();
+      const link = String(cfg.SITE_URL || '').trim().replace(/#.*$/, '');
+      const url = /^https:\/\//.test(link) ? link + '#' + inv.weekStart + '/' + encodeURIComponent(inv.slotId) : '';
+      const html = '<p>Hi ' + esc_(firstName_(to.name)) + ',</p><p>📩 <b>' + esc_(user.name) + '</b> invites you to an English Club session: <b>' + esc_(slotTxt) + '</b>.</p>' +
+        '<p>' + (url ? '<a href="' + esc_(url) + '">Open the English Club page</a>' : 'Open the English Club page') + ' and choose <b>Join</b> or <b>No, thanks</b>.</p>' +
+        '<p><i>Sent automatically by English Club for ' + esc_(user.name) + '.</i></p>';
+      sendTeamsMessage_(inviteEmail_(to, cfg), 'English Club – ' + user.name + ' invites you to a session', html, cfg);
+    } catch (e) { err = String(e.message || e).slice(0, 100); }
+    try {
+      withLock_(() => { const row = invites_(inv.weekStart).find(x => x.id === inv.id); if (row) update_('SessionInvites', row, { message: err ? 'failed: ' + err : 'sent' }); });
+    } catch (e) { console.warn('inviteFriend: ' + e); }
+    if (err) res.warnings.push('The Teams message was not sent (' + err + ') – please tell ' + to.name + ' yourself');
+    res.message = err ? to.name + ' sees the invitation on this site' : 'Invitation sent to ' + to.name;
+    res.week = weekData_(inv.weekStart, user);
+    return res;
+  },
+
+  // Người được rủ trả lời. Join = vào luôn (không cần duyệt, không tính giới hạn của host), miễn buổi còn chỗ.
+  answerInvite(p, user) {
+    let note = null;
+    const res = withLock_(() => {
+      const inv = hasSheet_('SessionInvites') && rows_('SessionInvites').find(x => x.id === p.id);
+      if (!inv || lc_(inv.email) !== lc_(user.email) || inv.status !== 'invited') throw new Error('Invitation not found');
+      const week = inv.weekStart, slot = slotAt_(week, inv.slotId);
+      if (!slot || !isActive_(slot) || slot.off) throw new Error('Session not found');
+      assertOpen_(week, slot);
+      const done = status => update_('SessionInvites', inv, { status: status, updatedAt: stamp_() });
+      if (!p.accept) { done('declined'); return { week: weekData_(week, user), warnings: [], message: 'Invitation declined' }; }
+      const regs = activeRegs_(week, slot.slotId), cap = slotCap_(slot), me = lc_(user.email);
+      if (regs.some(r => lc_(r.email) === me)) { done('joined'); return { week: weekData_(week, user), warnings: [], message: 'You are already in this session' }; }
+      if (regs.length >= cap) throw new Error('This session is full');
+      declined_(week, slot.slotId, me).forEach(r => update_('Registrations', r, { status: 'cancelled', updatedAt: stamp_() })); // được rủ → bỏ lần từ chối trước
+      const asked = requests_(week, slot.slotId).find(r => lc_(r.email) === me);
+      if (asked) update_('Registrations', asked, { status: 'pending', updatedAt: stamp_() });
+      else append_('Registrations', {
+        id: newId_(), weekStart: week, slotId: slot.slotId, email: me, name: user.name,
+        topic: cleanTopic_(p.topic), status: 'pending', createdAt: stamp_(), updatedAt: stamp_(), approvedBy: '', approvedAt: '',
+      });
+      done('joined');
+      note = [['Member', user.name], ['Session', slotText_(week, slot)], ['Invited by', inv.invitedByName], ['Seats', (regs.length + 1) + '/' + cap]];
+      return { week: weekData_(week, user), warnings: [], message: 'Signed up ✓', _w: week, _s: String(slot.slotId) };
+    });
+    resync_(res, user);
+    if (note) notifyTeams_('register', '📝 New sign-up', note);
+    return res;
+  },
+
+  // Chấp nhận / từ chối yêu cầu tham gia (status requested): host hoặc admin.
   answerRequest(p, user) {
     const res = withLock_(() => {
       const r = regById_(p.id);
       if (!r || r.status !== 'requested') throw new Error('Request not found');
-      if (!canManageLimit_(r.weekStart, r.slotId, user)) throw new Error('Only the member who set the limit (or an admin) can answer requests');
+      if (!canManageLimit_(r.weekStart, r.slotId, user)) throw new Error('Only the host (or an admin) can answer requests');
       const slot = slotAt_(r.weekStart, r.slotId);
       assertOpen_(r.weekStart, slot);
       if (!p.accept) {
-        update_('Registrations', r, { status: 'rejected', updatedAt: stamp_() });
+        update_('Registrations', r, { status: 'declined', updatedAt: stamp_() }); // chỉ người đó, host và admin thấy
         return { week: weekData_(r.weekStart, user), warnings: [], message: 'Request declined' };
       }
       if (activeRegs_(r.weekStart, r.slotId).length >= slotCap_(slot)) throw new Error('This session is full');
@@ -1458,8 +1559,10 @@ function weekDataNow_(weekStart, user) {
   }).sort(byTime_);
   const slots = all.filter(s => !s.off);
   const removedSlots = isAdmin ? all.filter(s => s.off) : [];
+  const managed = {};
+  const manages = id => (managed[id] === undefined ? (managed[id] = canManageLimit_(week, id, user)) : managed[id]);
   const regs = rows_('Registrations')
-    .filter(r => r.weekStart === week && r.status !== 'cancelled')
+    .filter(r => r.weekStart === week && r.status !== 'cancelled' && (r.status !== 'declined' || lc_(r.email) === lc_(user.email) || manages(String(r.slotId))))
     .map(r => ({ id: r.id, slotId: String(r.slotId), email: lc_(r.email), name: r.name, topic: r.topic, status: r.status, createdAt: r.createdAt }));
   const members = activeMembers_();
   const attendance = rows_('Attendance')
@@ -1481,6 +1584,11 @@ function weekDataNow_(weekStart, user) {
     members: isAdmin ? members.map(m => ({ email: lc_(m.email), name: m.name, team: m.team, invite: inviteEmail_(m, cfg), reports: wantsReports_(m) })) : [],
     slots, removedSlots, registrations: regs, attendance,
     limits: slots.map(s => { const l = sessionLimit_(week, s.slotId); return l ? { slotId: s.slotId, limit: l.limit, setBy: l.setBy, setByName: l.setByName } : null; }).filter(Boolean),
+    askFirst: slots.filter(s => askFirst_(week, s.slotId)).map(s => s.slotId),
+    names: members.map(m => m.name), // để host chọn người rủ: chỉ tên, không có email
+    maxInvites: MAX_INVITES,
+    invites: invites_(week).filter(x => lc_(x.email) === lc_(user.email) || manages(String(x.slotId)))
+      .map(x => ({ id: x.id, slotId: String(x.slotId), name: x.name, by: x.invitedByName, status: x.status, mine: lc_(x.email) === lc_(user.email) })),
     meetingLinks: meetingLinks_(week),
     feedback: feedbackFor_(week, user),
     reports: isAdmin ? reportsFor_(week) : [],
@@ -1498,7 +1606,7 @@ function setStatus_(p, user, status) {
       const patch = { status, updatedAt: stamp_() };
       if (status === 'approved') { patch.approvedBy = user.email; patch.approvedAt = stamp_(); }
       // Reject (hoặc duyệt lại 1 sign-up đã reject) đổi danh sách người dự → cập nhật lời mời Teams đã gửi
-      if (status === 'rejected' || r.status === 'rejected') resync[r.weekStart + '|' + r.slotId] = true;
+      if (status === 'rejected' || ['rejected', 'declined', 'requested'].indexOf(r.status) >= 0) resync[r.weekStart + '|' + r.slotId] = true;
       update_('Registrations', r, patch);
       const slot = slotAt_(r.weekStart, r.slotId);
       changed.push([r.name, slot ? slotText_(r.weekStart, slot) : r.slotId]);
@@ -1592,7 +1700,7 @@ function buildReview_(month) {
 
   return activeMembers_().map(m => {
     const email = lc_(m.email);
-    const mine = regs.filter(r => lc_(r.email) === email && r.status !== 'rejected' && r.status !== 'requested');
+    const mine = regs.filter(r => lc_(r.email) === email && ['rejected', 'requested', 'declined'].indexOf(r.status) < 0);
     const approved = mine.filter(r => r.status === 'approved');
     const attended = att.filter(a => lc_(a.email) === email).length;
     const weeksMet = weeks.filter(w => mine.filter(r => r.weekStart === w && slots[String(r.slotId)].type !== 'all').length >= min).length;
@@ -2114,11 +2222,31 @@ function regById_(id) {
   return rows_('Registrations').find(r => r.id === id);
 }
 
+const MAX_INVITES = 5; // số người tối đa host rủ cho 1 buổi trong 1 tuần
+let HAS_ = {}; // sheet (SessionLimits, SessionInvites) đã có chưa – kiểm tra 1 lần mỗi request
+function hasSheet_(name) {
+  if (HAS_[name] === undefined) HAS_[name] = !!SpreadsheetApp.getActive().getSheetByName(name);
+  return HAS_[name];
+}
+
+function invites_(week) {
+  return hasSheet_('SessionInvites') ? rows_('SessionInvites').filter(x => x.weekStart === week) : [];
+}
+
+/** Buổi đang ở chế độ Ask first (sheet SessionLimits, cột mode = ask). */
+function askFirst_(week, slotId) {
+  if (!hasSheet_('SessionLimits')) return false;
+  const r = rows_('SessionLimits').filter(x => x.weekStart === week && String(x.slotId) === String(slotId)).pop();
+  return !!r && lc_(r.mode) === 'ask';
+}
+
+function declined_(week, slotId, email) {
+  return rows_('Registrations').filter(r => r.weekStart === week && String(r.slotId) === String(slotId) && r.status === 'declined' && lc_(r.email) === lc_(email));
+}
+
 /** Giới hạn số người do thành viên đặt cho 1 buổi trong 1 tuần (sheet SessionLimits), hoặc null. */
-let HAS_LIMITS_ = null; // sheet SessionLimits đã có chưa (kiểm tra 1 lần mỗi request)
 function sessionLimit_(week, slotId) {
-  if (HAS_LIMITS_ === null) HAS_LIMITS_ = !!SpreadsheetApp.getActive().getSheetByName('SessionLimits');
-  if (!HAS_LIMITS_) return null; // chưa ai đặt giới hạn
+  if (!hasSheet_('SessionLimits')) return null; // chưa ai đặt giới hạn
   const r = rows_('SessionLimits').filter(x => x.weekStart === week && String(x.slotId) === String(slotId)).pop();
   return r && Number(r.limit) > 0 ? { limit: Number(r.limit), setBy: lc_(r.setBy), setByName: String(r.setByName || r.setBy) } : null;
 }
@@ -2127,13 +2255,16 @@ function requests_(week, slotId) {
   return rows_('Registrations').filter(r => r.weekStart === week && String(r.slotId) === String(slotId) && r.status === 'requested');
 }
 
-/** Ai được đặt giới hạn / trả lời yêu cầu: admin, người đã đặt giới hạn, hoặc người đăng ký sớm nhất còn trong buổi. */
+/** Host = người đăng ký sớm nhất còn trong buổi (host huỷ thì người kế tiếp), hoặc undefined. */
+function host_(week, slotId) {
+  return activeRegs_(week, slotId).sort((a, b) => (String(a.createdAt) < String(b.createdAt) ? -1 : 1))[0];
+}
+
+/** Ai được đặt giới hạn / chế độ, rủ người, trả lời yêu cầu: admin hoặc host. */
 function canManageLimit_(week, slotId, user) {
   if (user.role === 'admin') return true;
-  const me = lc_(user.email), lim = sessionLimit_(week, slotId);
-  if (lim && lim.setBy === me) return true;
-  const first = activeRegs_(week, slotId).sort((a, b) => (String(a.createdAt) < String(b.createdAt) ? -1 : 1))[0];
-  return !!first && lc_(first.email) === me;
+  const host = host_(week, slotId);
+  return !!host && lc_(host.email) === lc_(user.email);
 }
 
 function activeRegs_(week, slotId) {

@@ -85,10 +85,14 @@ window.MockApi = (function () {
 
   const active = (db, w, id) => db.registrations.filter(r => r.weekStart === w && r.slotId === id && (r.status === 'pending' || r.status === 'approved'));
 
+  const hostOf = (db, w, id) => active(db, w, id).sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))[0];
+  const manages = (db, w, id, u) => u.role === 'admin' || (hostOf(db, w, id) || {}).email === u.email;
+  const MAX_INVITES = 5;
+
   function weekData(db, weekStart, user) {
     const week = mondayOf(weekStart || vnNow().slice(0, 10));
     const admin = user.role === 'admin';
-    const regs = db.registrations.filter(r => r.weekStart === week && r.status !== 'cancelled').map(r => Object.assign({}, r));
+    const regs = db.registrations.filter(r => r.weekStart === week && r.status !== 'cancelled' && (r.status !== 'declined' || r.email === user.email || manages(db, week, r.slotId, user))).map(r => Object.assign({}, r));
     return {
       weekStart: week, now: vnNow(), user,
       config: { MIN_PER_WEEK, REG_OPEN_WEEKS_AHEAD: AHEAD, AUTO_LOCK_SEND: true, TEAMS_CHANNEL_URL: 'https://teams.microsoft.com/l/channel/demo' },
@@ -100,6 +104,11 @@ window.MockApi = (function () {
       removedSlots: admin ? weekSlots(db, week).filter(s => s.off).map(s => Object.assign(s, { off: s.moved })) : [],
       registrations: regs,
       limits: (db.limits || []).filter(l => l.weekStart === week && l.limit > 0).map(l => Object.assign({}, l)),
+      askFirst: (db.modes || []).filter(k => k.startsWith(week + '|')).map(k => k.split('|')[1]),
+      names: db.members.map(m => m.name),
+      maxInvites: MAX_INVITES,
+      invites: (db.invites || []).filter(x => x.weekStart === week && (x.email === user.email || manages(db, week, x.slotId, user)))
+        .map(x => ({ id: x.id, slotId: x.slotId, name: x.name, by: x.by, status: x.status, mine: x.email === user.email })),
       attendance: db.attendance.filter(a => a.weekStart === week).map(a => Object.assign({}, a)),
       meetingLinks: Object.fromEntries((db.meetings || []).filter(m => m.weekStart === week && m.status !== 'failed' && m.status !== 'reset').map(m => [m.slotId, 'https://teams.microsoft.com/l/meetup-join/demo-' + m.slotId])),
       meetings: admin ? (db.meetings || []).filter(m => m.weekStart === week) : [],
@@ -154,7 +163,7 @@ window.MockApi = (function () {
     const slots = Object.fromEntries(db.slots.map(s => [s.slotId, s]));
     const at = (w, id) => effSlot(db, slots[id], w);
     const inMonth = (w, id) => slots[id] && slotDate(w, at(w, id).day).slice(0, 7) === month;
-    const regs = db.registrations.filter(r => r.status !== 'cancelled' && r.status !== 'rejected' && inMonth(r.weekStart, r.slotId));
+    const regs = db.registrations.filter(r => !['cancelled', 'rejected', 'requested', 'declined'].includes(r.status) && inMonth(r.weekStart, r.slotId));
     const att = db.attendance.filter(a => String(a.date).slice(0, 7) === month && a.present);
     const weeks = [];
     for (let w = mondayOf(month + '-01'), i = 0; i < 6; i++, w = addDays(w, 7)) if (w.slice(0, 7) === month && w <= vnNow().slice(0, 10)) weeks.push(w);
@@ -198,9 +207,11 @@ window.MockApi = (function () {
       if (regs.some(r => r.email === u.email)) throw new Error('You have already signed up for this session');
       if (db.registrations.some(r => r.weekStart === w && r.slotId === slot.slotId && r.status === 'requested' && r.email === u.email)) throw new Error('You have already asked to join this session');
       const lim = (db.limits || []).find(l => l.weekStart === w && l.slotId === slot.slotId && l.limit > 0);
-      if (lim && regs.length >= Math.min(lim.limit, slot.capacity)) {
+      if (regs.length && db.registrations.some(r => r.weekStart === w && r.slotId === slot.slotId && r.status === 'declined' && r.email === u.email)) throw new Error('Your request for this session was declined – please pick another session');
+      const ask = (db.modes || []).includes(w + '|' + slot.slotId);
+      if ((lim && regs.length >= Math.min(lim.limit, slot.capacity)) || (ask && regs.length && regs.length < slot.capacity)) {
         db.registrations.push({ id: uid(), weekStart: w, slotId: slot.slotId, email: u.email, name: u.name, topic: String(p.topic || '').trim().slice(0, 200), status: 'requested', createdAt: vnNow() });
-        return { week: weekData(db, w, u), warnings: [], message: 'Request sent – ' + lim.setByName + ' or an admin will accept it' };
+        return { week: weekData(db, w, u), warnings: [], message: 'Request sent – ' + hostOf(db, w, slot.slotId).name + ' or an admin will accept or decline it' };
       }
       if (regs.length >= slot.capacity) throw new Error('This session is full');
       db.registrations.push({ id: uid(), weekStart: w, slotId: slot.slotId, email: u.email, name: u.name, topic: String(p.topic || '').trim().slice(0, 200), status: 'pending', createdAt: vnNow() });
@@ -231,10 +242,41 @@ window.MockApi = (function () {
       if (n > 0) db.limits.push({ weekStart: w, slotId: p.slotId, limit: n, setBy: u.email, setByName: u.name });
       return { week: weekData(db, w, u), warnings: [], message: n ? 'Limit set to ' + n : 'Limit removed' };
     },
+    setMode(db, p, u) {
+      const w = mondayOf(p.weekStart), k = w + '|' + p.slotId;
+      if (!manages(db, w, p.slotId, u)) throw new Error('Only the host (the first member who signed up) or an admin can change this');
+      db.modes = (db.modes || []).filter(x => x !== k).concat(p.ask ? [k] : []);
+      return { week: weekData(db, w, u), warnings: [], message: p.ask ? 'New people now have to ask to join' : 'Everyone can join now' };
+    },
+    inviteFriend(db, p, u) {
+      const w = mondayOf(p.weekStart), slot = slotAt(db, w, p.slotId), m = db.members.find(x => nameKey(x.name) === nameKey(p.name));
+      if (!slot || !m) throw new Error('Member not found');
+      assertOpen(w, slot);
+      if (!manages(db, w, p.slotId, u)) throw new Error('Only the host (the first member who signed up) or an admin can invite');
+      const regs = active(db, w, p.slotId), sent = (db.invites = db.invites || []).filter(x => x.weekStart === w && x.slotId === p.slotId);
+      if (regs.some(r => r.email === m.email)) throw new Error(m.name + ' is already in this session');
+      if (regs.length >= slot.capacity) throw new Error('This session is full');
+      if (sent.some(x => x.email === m.email)) throw new Error(m.name + ' was already invited to this session');
+      if (sent.length >= MAX_INVITES) throw new Error('You can invite up to ' + MAX_INVITES + ' people to a session');
+      db.invites.push({ id: uid(), weekStart: w, slotId: p.slotId, email: m.email, name: m.name, by: u.name, status: 'invited' });
+      return { week: weekData(db, w, u), warnings: [], message: 'Invitation sent to ' + m.name + ' · demo: no Teams message' };
+    },
+    answerInvite(db, p, u) {
+      const x = (db.invites || []).find(i => i.id === p.id && i.email === u.email && i.status === 'invited');
+      if (!x) throw new Error('Invitation not found');
+      const w = x.weekStart, slot = slotAt(db, w, x.slotId);
+      assertOpen(w, slot);
+      if (!p.accept) { x.status = 'declined'; return { week: weekData(db, w, u), warnings: [], message: 'Invitation declined' }; }
+      if (active(db, w, x.slotId).length >= slot.capacity) throw new Error('This session is full');
+      db.registrations = db.registrations.filter(r => !(r.weekStart === w && r.slotId === x.slotId && r.email === u.email));
+      db.registrations.push({ id: uid(), weekStart: w, slotId: x.slotId, email: u.email, name: u.name, topic: String(p.topic || '').trim().slice(0, 200), status: 'pending', createdAt: vnNow() });
+      x.status = 'joined';
+      return { week: weekData(db, w, u), warnings: [], message: 'Signed up ✓' };
+    },
     answerRequest(db, p, u) {
       const r = db.registrations.find(x => x.id === p.id && x.status === 'requested');
       if (!r) throw new Error('Request not found');
-      r.status = p.accept ? 'pending' : 'rejected';
+      r.status = p.accept ? 'pending' : 'declined';
       return { week: weekData(db, r.weekStart, u), warnings: [], message: p.accept ? r.name + ' can join ✓' : 'Request declined' };
     },
     approve(db, p, u) { return setStatus(db, p, u, 'approved'); },

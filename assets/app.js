@@ -156,6 +156,9 @@
   }
 
   /* ---------- derived ---------- */
+  // Link in the invitation message: #2026-12-21/THU1800 opens that session
+  const linked = location.hash.match(/^#(\d{4}-\d\d-\d\d)\/([\w%-]+)$/);
+  if (linked) { S.week = mondayOf(linked[1]); S.modal = decodeURIComponent(linked[2]); history.replaceState(null, '', location.pathname + location.search); }
   const isAdmin = () => S.user && S.user.role === 'admin';
   /* Tutor = admin who is not one of the learners (no sign-ups, no personal feedback) */
   const isTutor = () => isAdmin() && S.data && !(S.data.members || []).some(m => m.email === S.user.email);
@@ -165,19 +168,22 @@
   const isPast = s => slotDate(s) + 'T' + s.start <= nowStr(); // started
   const isEnded = s => slotDate(s) + 'T' + s.end <= nowStr(); // members can sign up / cancel until the session ends
   const stCls = st => (st === 'approved' ? 'locked' : st); // locked (blue) must not look like attended (green)
-  const ST = { pending: 'Signed up', approved: '🔒 Locked', rejected: 'Rejected', cancelled: 'Cancelled', requested: '⏳ Requested' };
+  const ST = { pending: 'Signed up', approved: '🔒 Locked', rejected: 'Rejected', cancelled: 'Cancelled', requested: '⏳ Requested', declined: 'Declined' };
   // Seat limit set by the first member who signed up (per week); full at the limit → others ask to join
   const limitOf = id => (S.data.limits || []).find(l => l.slotId === id) || null;
   const effCap = s => { const l = limitOf(s.slotId); return l ? Math.min(l.limit, s.capacity) : s.capacity; };
   const canManage = id => {
     if (isAdmin()) return true;
-    const l = limitOf(id), me = S.user.email;
-    if (l && l.setBy === me) return true;
-    const first = activeRegs(id).slice().sort((a, b) => (String(a.createdAt) < String(b.createdAt) ? -1 : 1))[0];
-    return !!first && first.email === me;
+    const h = hostOf(id);
+    return !!h && h.email === S.user.email;
   };
+  // Host = earliest sign-up still in the session. Hosts invite friends and choose Open / Ask first
+  const hostOf = id => activeRegs(id).slice().sort((a, b) => (String(a.createdAt) < String(b.createdAt) ? -1 : 1))[0];
+  const askFirst = id => (S.data.askFirst || []).includes(id);
+  const invitesOf = id => (S.data.invites || []).filter(x => x.slotId === id);
+  const myInvite = id => (myReg(id) && myReg(id).status !== 'requested' ? null : invitesOf(id).find(x => x.mine && x.status === 'invited') || null);
   const activeRegs = id => S.data.registrations.filter(r => r.slotId === id && (r.status === 'pending' || r.status === 'approved'));
-  const myReg = id => S.data.registrations.find(r => r.slotId === id && r.email === S.user.email && r.status !== 'rejected');
+  const myReg = id => S.data.registrations.find(r => r.slotId === id && r.email === S.user.email && r.status !== 'rejected' && r.status !== 'declined');
   const smallSlotIds = () => S.data.slots.filter(s => s.type === 'small').map(s => s.slotId);
 
   function weekOpen() {
@@ -483,6 +489,7 @@
     const work = H0 <= 9 && H1 >= 18
       ? `<div class="work" style="top:${(9 - H0) * ROW}px;height:${9 * ROW}px"><b>WORKING HOURS</b><span>09:00–18:00</span></div>` : '';
     return `
+    ${todoBar()}
     ${isTutor() ? '' : myPanel()}
     <section class="card cal-card">
       ${isAdmin() ? '<p class="muted small drag-hint">✋ Tutors &amp; admins: drag a session to move it, or drag its bottom edge to change the end time.</p>' : ''}
@@ -604,6 +611,39 @@
     return `<span class="s-moved" title="${esc(t)}">🕒</span>`;
   }
 
+  // Things waiting for an answer: invitations to me, and people asking to join a session I host
+  function todoBar() {
+    const open = S.data.slots.filter(s => !isEnded(s) && weekOpen());
+    const when = s => `<b>${esc(s.label)}</b> · ${DAY_LONG[s.day]} ${dm(slotDate(s))}, ${s.start}–${s.end}`;
+    const inv = open.filter(s => myInvite(s.slotId)).map(s => { const x = myInvite(s.slotId); return `<div class="todo-bar"><span>📩 <b>${esc(x.by)}</b> invites you to ${when(s)}</span><span class="row">
+      <button class="btn sm primary" data-act="answer-inv" data-accept="1" data-id="${x.id}">Join</button>
+      <button class="btn sm ghost" data-act="answer-inv" data-id="${x.id}">No, thanks</button></span></div>`; });
+    const req = open.filter(s => !isAdmin() && canManage(s.slotId)).map(s => {
+      const n = S.data.registrations.filter(r => r.slotId === s.slotId && r.status === 'requested').length;
+      return n ? `<div class="todo-bar"><span>🙋 ${n} ${n === 1 ? 'person is' : 'people are'} asking to join ${when(s)}</span><button class="btn sm primary" data-act="open" data-slot="${s.slotId}">Answer</button></div>` : '';
+    });
+    return inv.concat(req).join('');
+  }
+
+  // Host tools in the session window: Open / Ask first, and invite a friend
+  function hostBox(s, active) {
+    const id = s.slotId, ask = askFirst(id), inv = invitesOf(id), max = S.data.maxInvites || 5;
+    const inSlot = new Set(active.map(r => r.name)), asked = new Set(inv.map(x => x.name));
+    const names = (S.data.names || []).filter(n => n !== S.user.name && !inSlot.has(n) && !asked.has(n)).sort((a, b) => a.localeCompare(b, 'vi'));
+    const st = x => (inSlot.has(x.name) || x.status === 'joined' ? ['approved', '✓ joined'] : x.status === 'declined' ? ['', 'No, thanks'] : ['pending', '⏳ waiting']);
+    const mode = (v, icon, t, d) => `<button class="mode ${ask === v ? 'on' : ''}" aria-pressed="${ask === v}" data-act="set-mode" data-ask="${v ? 1 : ''}" data-slot="${id}"><b>${icon} ${t}</b><small>${d}</small></button>`;
+    return `<div class="host-box">
+      <h4>${isAdmin() ? 'Who can join' : '⭐ You are the host – who can join?'}</h4>
+      <div class="modes">${mode(false, '🟢', 'Open', 'Anyone can join')}${mode(true, '✋', 'Ask first', 'You accept or decline')}</div>
+      <h4>Invite a friend</h4>
+      ${active.length >= s.capacity ? '<p class="muted small">This session is full.</p>' : inv.length >= max ? `<p class="muted small">You have invited ${max} people – that is the maximum for one session.</p>` : `<div class="row">
+        <select id="invite-name" aria-label="Friend to invite"><option value="">➕ Choose a member…</option>${names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select>
+        <button class="btn sm primary" data-act="invite" data-slot="${id}">Send invitation</button></div>
+        <p class="muted small">They get a Teams message with your name and can join right away. Up to ${max} people per session, once each.</p>`}
+      ${inv.length ? `<div class="inv-list">${inv.map(x => `<span class="chip ${st(x)[0]}">${esc(x.name)} · ${st(x)[1]}</span>`).join('')}</div>` : ''}
+    </div>`;
+  }
+
   function slotBlock(s, H0) {
     const top = (toMin(s.start) - H0 * 60) / 60 * ROW;
     const h = (toMin(s.end) - toMin(s.start)) / 60 * ROW;
@@ -616,7 +656,7 @@
     const mine = myReg(s.slotId);
     return `<button class="slot ${lv} ${s.type === 'all' ? 'all' : ''} ${mine ? 'mine' : ''} ${past ? 'past' : ''} ${drag}" style="${style}" data-act="open" data-slot="${s.slotId}"
         title="${esc(s.label)} · ${s.start}–${s.end} · ${n}/${cap} registered${n >= cap ? ' (full)' : ''}${lim ? ' · limit ' + lim.limit + ' set by ' + esc(lim.setByName) : ''}">
-      <span class="s-title">${esc(s.label)}${movedBadge(s)}${joinUrl(s.slotId) ? ' <span title="Teams meeting ready">🎥</span>' : ''}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : mine.status === 'requested' ? '⏳' : '✓'}</span>` : ''}</span>
+      <span class="s-title">${esc(s.label)}${movedBadge(s)}${joinUrl(s.slotId) ? ' <span title="Teams meeting ready">🎥</span>' : ''}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : mine.status === 'requested' ? '⏳' : '✓'}</span>` : ''}${!past && myInvite(s.slotId) ? ' <span title="You are invited">📩</span>' : ''}</span>
       <span class="s-meta"><span class="s-time">${s.start}–${s.end}</span>${n ? ` · <span class="s-count">👤 ${n}</span>` : ''}</span>${rz}
     </button>`;
   }
@@ -654,12 +694,23 @@
           <button class="btn xs danger" data-act="answer-req" data-id="${r.id}">Decline</button>
         </span>` : isAdmin() ? `<span class="acts">
           ${effSt(r) !== 'approved' && r.status !== 'rejected' ? `<button class="btn xs ok" data-act="approve" data-id="${r.id}">Approve &amp; lock</button>` : ''}
-          ${r.status !== 'rejected' ? `<button class="btn xs danger" data-act="reject" data-id="${r.id}">Reject</button>` : ''}
+          ${r.status !== 'rejected' && r.status !== 'declined' ? `<button class="btn xs danger" data-act="reject" data-id="${r.id}">Reject</button>` : ''}
         </span>` : ''}
       </li>`).join('') : '<li class="muted">Nobody has signed up yet – be the first!</li>';
 
+    const host = hostOf(s.slotId), hostName = host ? host.name : '', needAsk = (lim && n >= cap) || (askFirst(s.slotId) && n > 0 && n < s.capacity);
+    const invited = myInvite(s.slotId);
     let me;
-    if (mine) {
+    if (invited && !past && weekOpen()) {
+      me = `
+        <div class="me-box">
+          <h4>📩 ${esc(invited.by)} invited you to this session</h4>
+          ${n >= s.capacity ? '<p class="muted small">The session is full right now. You can join if someone cancels.</p>' : `<label>Topic you want to discuss <span class="muted small">(optional)</span>
+            <textarea id="topic" maxlength="200" rows="2"></textarea></label>`}
+          <div class="row">${n >= s.capacity ? '' : `<button class="btn primary" data-act="answer-inv" data-accept="1" data-id="${invited.id}">Join</button>`}
+            <button class="btn ghost" data-act="answer-inv" data-id="${invited.id}">No, thanks</button></div>
+        </div>`;
+    } else if (mine) {
       me = `
         <div class="me-box">
           <h4>Your sign-up <span class="chip ${stCls(effSt(mine))}">${ST[effSt(mine)] || mine.status}</span></h4>
@@ -669,16 +720,18 @@
             <button class="btn primary" data-act="save-topic" data-id="${mine.id}">Save topic</button>
             <button class="btn danger ghost" data-act="cancel-reg" data-id="${mine.id}">${mine.status === 'requested' ? 'Cancel request' : 'Cancel sign-up'}</button>
           </div>` : ''}
-          ${mine.status === 'requested' ? `<p class="muted small">⏳ You asked to join. ${lim ? esc(lim.setByName) + ' (who set the limit) or an admin will accept or decline your request.' : 'An admin will accept or decline your request.'}</p>` : ''}
+          ${mine.status === 'requested' ? `<p class="muted small">⏳ You asked to join. ${hostName ? esc(hostName) + ' (the host) or an admin will accept or decline your request.' : 'Nobody is in this session now – cancel the request and sign up directly.'}</p>` : ''}
           ${locked ? (weekLocked() ? '<p class="muted small">🔒 This week has started, so the schedule is locked – the topic and sign-up can no longer be changed.</p>' : '<p class="muted small">🔒 The admin has approved and locked this sign-up, so it can no longer be changed. Ask an admin if you really need to change it.</p>') : (mine.status === 'pending' && !past ? '<p class="muted small">You&rsquo;re signed up – no approval needed. You can change the topic or cancel until the admin locks the schedule.</p>' : '')}
         </div>`;
     } else if (!canEdit) {
       me = `<div class="me-box"><p class="muted">${past ? 'This session has already taken place.' : weekLocked() ? '🔒 This week has started – the schedule is locked.' : 'Registration for this week is not open yet.'}</p></div>`;
-    } else if (lim && n >= cap) {
+    } else if (n && regs.some(r => r.email === S.user.email && r.status === 'declined')) {
+      me = '<div class="me-box"><p class="muted">Your request for this session was declined. Please pick another session.</p></div>';
+    } else if (needAsk) {
       me = `
         <div class="me-box">
           <h4>Ask to join</h4>
-          <p class="muted small">${esc(lim.setByName)} set a limit of ${lim.limit} for this session and it is full. Send a request – ${esc(lim.setByName)} or an admin can let you in.</p>
+          <p class="muted small">${lim && n >= cap ? `${esc(lim.setByName)} set a limit of ${lim.limit} for this session and it is full.` : 'The host decides who joins this session.'} Send a request – ${hostName ? esc(hostName) + ' or an admin' : 'an admin'} can let you in.</p>
           <label>Topic you want to discuss <span class="muted small">(optional)</span>
             <textarea id="topic" maxlength="200" rows="2"></textarea></label>
           <button class="btn primary block" data-act="register" data-slot="${s.slotId}">🙋 Ask to join</button>
@@ -703,6 +756,7 @@
         <button class="btn xs" data-act="set-limit" data-slot="${s.slotId}">Set limit</button>
         ${lim ? `<button class="btn xs ghost" data-act="set-limit" data-clear="1" data-slot="${s.slotId}">Remove limit</button>` : ''}
         <span class="muted">${isAdmin() ? 'Limit the seats this week – others then have to ask to join.' : 'You signed up first, so you can limit how many join – others then have to ask.'}</span></div>` : ''}
+      ${manage && !past && weekOpen() && s.type !== 'all' ? hostBox(s, active) : ''}
       <h4>Members & topics</h4>
       <ul class="people">${people}</ul>
       ${addMemberBox(s, past, active)}
@@ -1405,6 +1459,13 @@
       if (!el.dataset.clear && !(v >= 1)) return toast('Enter a number of seats', 'warn');
       mutate('setLimit', { slotId: el.dataset.slot, limit: v });
     },
+    'set-mode': el => { if (askFirst(el.dataset.slot) !== !!el.dataset.ask) mutate('setMode', { slotId: el.dataset.slot, ask: !!el.dataset.ask }); },
+    invite: el => {
+      const sel = $('#invite-name');
+      if (!sel || !sel.value) return toast('Choose a member to invite', 'warn');
+      if (confirm(`Invite ${sel.value}? They get a Teams message with your name.`)) mutate('inviteFriend', { slotId: el.dataset.slot, name: sel.value });
+    },
+    'answer-inv': el => mutate('answerInvite', { id: el.dataset.id, accept: !!el.dataset.accept, topic: ($('#topic') || {}).value || '' }),
     'answer-req': el => mutate('answerRequest', { id: el.dataset.id, accept: !!el.dataset.accept }),
     approve: el => mutate('approve', { ids: [el.dataset.id] }),
     reject: el => { if (confirm('Reject this sign-up?')) mutate('reject', { ids: [el.dataset.id] }); },
