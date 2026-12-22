@@ -1,0 +1,29 @@
+# Tự deploy backend (apps-script/) lên Google Apps Script mỗi khi push lên main.
+# Cần 2 secret trong repo (Settings → Secrets and variables → Actions):
+#   CLASPRC_JSON: nội dung file ~/.clasprc.json sau khi chạy "clasp login" (clasp 2.4.2)
+#   SCRIPT_ID:    Script ID của project Apps Script
+name: Deploy backend
+on:
+  push:
+    branches: [main]
+    paths: ['apps-script/**']
+  workflow_dispatch:
+concurrency: deploy-backend
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install -g @google/clasp@2.4.2
+      - name: Deploy
+        env:
+          CLASPRC: ${{ secrets.CLASPRC_JSON }}
+          SCRIPT_ID: ${{ secrets.SCRIPT_ID }}
+        run: |
+          if [ -z "$CLASPRC" ] || [ -z "$SCRIPT_ID" ]; then echo "Missing secrets CLASPRC_JSON / SCRIPT_ID"; exit 1; fi
+          printf '%s' "$CLASPRC" > ~/.clasprc.json
+          printf '{ "scriptId": "%s", "rootDir": "apps-script" }\n' "$SCRIPT_ID" > .clasp.json
+          ./deploy-backend.sh "GitHub ${GITHUB_SHA::7}: $(git log -1 --format=%s | cut -c1-80)"
