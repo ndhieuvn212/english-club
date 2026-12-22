@@ -160,6 +160,7 @@ textarea { resize: vertical; }
 .sw.mid { background: var(--mid-bg); border-color: var(--mid-bd); }
 .sw.full { background: var(--full-bg); border-color: var(--full-bd); }
 .sw.all { background: var(--all-bg); border-color: var(--all-bg); }
+.sw.asked { background: #fff; border: 1.5px dashed var(--mine); }
 .sw.mine { background: var(--mine); border: 1px solid var(--mine); }
 
 .cal-scroll { overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
@@ -226,6 +227,8 @@ textarea { resize: vertical; }
 .ag-slot.mine { box-shadow: 0 0 0 2.5px var(--mine); }
 /* Buổi mình đã chọn: tô hẳn màu xanh đậm để nhìn lướt là thấy */
 .slot.mine:not(.all), .ag-slot.mine:not(.all) { background: var(--mine); border-color: var(--mine); color: #fff; }
+/* Đang xin vào, chờ host duyệt: nền trắng, viền nét đứt – khác hẳn buổi đã vào */
+.slot.asked, .ag-slot.asked { background: #fff; border: 2px dashed var(--mine); color: var(--mine); }
 .slot.mine.all { border-color: #ffb300; box-shadow: inset 0 0 0 1.5px #ffb300; }
 .ag-slot.mine.all { box-shadow: 0 0 0 3px #ffb300; }
 .slot.past, .ag-slot.past { opacity: .45; filter: grayscale(.4); }

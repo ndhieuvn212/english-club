@@ -499,7 +499,7 @@
         <span><i class="sw mid"></i>Almost full</span>
         <span><i class="sw full"></i>Full</span>
         ${d.slots.some(s => s.type === 'all') ? '<span><i class="sw all"></i>All Members</span>' : ''}
-        ${isTutor() ? '' : '<span><i class="sw mine"></i>Your sessions</span>'}
+        ${isTutor() ? '' : '<span><i class="sw mine"></i>Your sessions</span><span><i class="sw asked"></i>Waiting for approval</span>'}
         ${(d.holidays || []).length ? '<span><i class="sw holiday"></i>Public holiday</span>' : ''}
       </div>
       <div class="cal-scroll">
@@ -541,9 +541,9 @@
     const n = activeRegs(s.slotId).length, cap = s.capacity;
     const mine = myReg(s.slotId);
     const dots = cap <= 8 ? Array.from({ length: cap }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('') : '';
-    return `<button class="ag-slot ${level(n, cap)} ${s.type === 'all' ? 'all' : ''} ${mine ? 'mine' : ''} ${past ? 'past' : ''}" data-act="open" data-slot="${s.slotId}">
+    return `<button class="ag-slot ${level(n, cap)} ${s.type === 'all' ? 'all' : ''} ${mine ? (mine.status === 'requested' ? 'asked' : 'mine') : ''} ${past ? 'past' : ''}" data-act="open" data-slot="${s.slotId}">
       <span class="ag-time">${s.start}<small>${s.end}</small></span>
-      <span class="ag-main"><b>${esc(s.label)}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : '✓'}</span>` : ''}</b>
+      <span class="ag-main"><b>${esc(s.label)}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : mine.status === 'requested' ? '⏳' : '✓'}</span>` : ''}${!past && myInvite(s.slotId) ? ' 📩' : ''}</b>
         <small><span class="dots">${dots}</span>${n}/${cap}${n >= cap ? ' · Full' : ''}</small></span>
       <span class="ag-go">›</span></button>`;
   }
@@ -654,7 +654,7 @@
     const n = activeRegs(s.slotId).length, cap = effCap(s), lim = limitOf(s.slotId);
     const lv = level(n, cap);
     const mine = myReg(s.slotId);
-    return `<button class="slot ${lv} ${s.type === 'all' ? 'all' : ''} ${mine ? 'mine' : ''} ${past ? 'past' : ''} ${drag}" style="${style}" data-act="open" data-slot="${s.slotId}"
+    return `<button class="slot ${lv} ${s.type === 'all' ? 'all' : ''} ${mine ? (mine.status === 'requested' ? 'asked' : 'mine') : ''} ${past ? 'past' : ''} ${drag}" style="${style}" data-act="open" data-slot="${s.slotId}"
         title="${esc(s.label)} · ${s.start}–${s.end} · ${n}/${cap} registered${n >= cap ? ' (full)' : ''}${lim ? ' · limit ' + lim.limit + ' set by ' + esc(lim.setByName) : ''}">
       <span class="s-title">${esc(s.label)}${movedBadge(s)}${joinUrl(s.slotId) ? ' <span title="Teams meeting ready">🎥</span>' : ''}${mine ? `<span class="s-badge ${effSt(mine)}">${effSt(mine) === 'approved' ? '🔒' : mine.status === 'requested' ? '⏳' : '✓'}</span>` : ''}${!past && myInvite(s.slotId) ? ' <span title="You are invited">📩</span>' : ''}</span>
       <span class="s-meta"><span class="s-time">${s.start}–${s.end}</span>${n ? ` · <span class="s-count">👤 ${n}</span>` : ''}</span>${rz}
