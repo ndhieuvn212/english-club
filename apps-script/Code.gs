@@ -55,6 +55,7 @@ const DEFAULT_CONFIG = [
   ['SEND_BEFORE', 'no', 'yes = buổi nào chưa gửi lời mời Teams thì tự gửi trước giờ học SEND_BEFORE_HOURS tiếng, chỉ cho người đã đăng ký (không ai đăng ký thì thôi); không khoá sign-up. Kiểm tra mỗi 15 phút'],
   ['SEND_BEFORE_HOURS', '1', 'Gửi lời mời trước giờ học bao nhiêu tiếng khi SEND_BEFORE = yes (vd. 1, 2, 0.5)'],
   ['TEAMS_CHANNEL_URL', '', 'Link Teams channel của club (Teams → channel → … → Get link to channel). Có link thì trang web hiện "📢 Club updates" cho mọi người sau khi đăng nhập. Để trống = ẩn'],
+  ['INVITE_FLOW_URL', '', 'Tuỳ chọn: URL flow Power Automate riêng cho tin rủ bạn (vd. gửi bằng Flow bot). Để trống = dùng MESSAGE_FLOW_URL'],
   ['SITE_URL', 'https://ndhieuvn212.github.io/english-club/', 'Địa chỉ trang web, dùng làm link trong tin nhắn rủ bạn vào buổi'],
   ['SYNC_ON_SIGNUP', 'no', 'yes = khi thành viên tự đăng ký / huỷ một buổi đã gửi lời mời Teams thì cập nhật lời mời ngay (flow Update meeting); buổi của tuần hiện tại chưa gửi lời mời thì gửi ngay cho người vừa đăng ký. no = không cập nhật. Tutor thêm người vào buổi / Reject thì luôn cập nhật'],
   ['AUTO_LOCK_SEND', 'yes', 'yes = 00:05 thứ Hai tự gửi lời mời Teams cho người đã đăng ký (buổi không ai đăng ký thì không gửi). no = admin gửi (🤖 Send) bằng tay. Tuần đang diễn ra không bị khoá: thành viên đăng ký / huỷ được tới khi buổi kết thúc; admin khoá tay bằng Approve & lock'],
@@ -468,7 +469,7 @@ const ACTIONS = {
 
   // Host / admin rủ 1 thành viên vào buổi: lời rủ hiện trên web + tin nhắn Teams (flow Send message). Mỗi người 1 lần, tối đa MAX_INVITES mỗi buổi.
   inviteFriend(p, user) {
-    let to = null, slotTxt = '', inv = null;
+    let to = null, info = null, inv = null;
     const res = withLock_(() => {
       const week = validWeek_(p.weekStart);
       const slot = slotAt_(week, p.slotId);
@@ -490,7 +491,9 @@ const ACTIONS = {
       inv = { id: newId_(), weekStart: week, slotId: id, email: email, name: m.name, invitedBy: lc_(user.email), invitedByName: user.name, status: 'invited', createdAt: stamp_(), updatedAt: stamp_() };
       append_('SessionInvites', inv);
       HAS_ = {};
-      to = m; slotTxt = slotText_(week, slot);
+      to = m;
+      const mine = regs.find(r => lc_(r.email) === lc_(user.email));
+      info = { label: slot.label, day: DAYS_LONG_[slot.day], date: slotDate_(week, slot.day), start: slot.start, end: slot.end, taken: regs.length, cap: slotCap_(slot), topic: mine ? mine.topic : '' };
       return { week: null, warnings: [], message: '' };
     });
     // Gửi tin ngoài lock; lỗi thì lời rủ vẫn hiện trên web
@@ -499,10 +502,7 @@ const ACTIONS = {
       const cfg = cfg_();
       const link = String(cfg.SITE_URL || '').trim().replace(/#.*$/, '');
       const url = /^https:\/\//.test(link) ? link + '#' + inv.weekStart + '/' + encodeURIComponent(inv.slotId) : '';
-      const html = '<p>Hi ' + esc_(firstName_(to.name)) + ',</p><p>📩 <b>' + esc_(user.name) + '</b> invites you to an English Club session: <b>' + esc_(slotTxt) + '</b>.</p>' +
-        '<p>' + (url ? '<a href="' + esc_(url) + '">Open the English Club page</a>' : 'Open the English Club page') + ' and choose <b>Join</b> or <b>No, thanks</b>.</p>' +
-        '<p><i>Sent automatically by English Club for ' + esc_(user.name) + '.</i></p>';
-      sendTeamsMessage_(inviteEmail_(to, cfg), 'English Club – ' + user.name + ' invites you to a session', html, cfg);
+      sendTeamsMessage_(inviteEmail_(to, cfg), 'English Club – ' + user.name + ' invites you to a session', inviteHtml_(to, user, info, url), cfg, cfg.INVITE_FLOW_URL);
     } catch (e) { err = String(e.message || e).slice(0, 100); }
     try {
       withLock_(() => { const row = invites_(inv.weekStart).find(x => x.id === inv.id); if (row) update_('SessionInvites', row, { message: err ? 'failed: ' + err : 'sent' }); });
@@ -1843,8 +1843,20 @@ function progressData_(week, weeks) {
   return { weekStart: week, from, people };
 }
 
-function sendTeamsMessage_(to, subject, html, cfg) {
-  const url = String((cfg || cfg_()).MESSAGE_FLOW_URL || '').trim();
+/** Mẫu tin rủ bạn vào buổi học. Chỉ dùng các thẻ HTML mà tin nhắn Teams hiển thị được. */
+function inviteHtml_(to, user, info, url) {
+  const d = info.date.split('-');
+  return '<h3>📩 You are invited to practise English!</h3>' +
+    '<p>Hi ' + esc_(firstName_(to.name)) + ',</p>' +
+    '<p><b>' + esc_(user.name) + '</b> would like you to join this English Club session:</p>' +
+    '<blockquote>📅 <b>' + info.day + ' ' + d[2] + '/' + d[1] + '/' + d[0] + '</b><br>⏰ ' + info.start + '–' + info.end + ' (GMT+7) · session ' + esc_(info.label) +
+    '<br>👥 ' + info.taken + '/' + info.cap + ' signed up' + (info.topic ? '<br>💬 Topic: ' + esc_(info.topic) : '') + '</blockquote>' +
+    '<p>' + (url ? '👉 <a href="' + esc_(url) + '"><b>Open the session</b></a>' : '👉 Open the English Club page') + ' and choose <b>Join</b> or <b>No, thanks</b>.</p>' +
+    '<p><i>Sent automatically by English Club for ' + esc_(user.name) + '. Please answer on the page, not in this chat.</i></p>';
+}
+
+function sendTeamsMessage_(to, subject, html, cfg, flowUrl) {
+  const url = String(flowUrl || (cfg || cfg_()).MESSAGE_FLOW_URL || '').trim();
   if (!url) { ensureConfigKeys_(); throw new Error('Sending in Teams is not set up yet – paste the flow URL as MESSAGE_FLOW_URL in the Config sheet'); }
   if (!to) throw new Error('no email');
   const resp = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
